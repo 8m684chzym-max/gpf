@@ -368,3 +368,14 @@ model MyFpgCard {
   createdAt   DateTime  @default(now())
   sentAt      DateTime?
 }
+
+// myFPG's course + tee list (the DpCourse options of a new card), e.g. 790 = Lisbon Sports
+// Club / AMARELAS. GPF courses carry the same names and each colour tee links to one of these
+// through Tee.fpgCourseId (BRANCAS=White, AMARELAS=Yellow, VERMELHAS=Red, AZUIS=Blue,
+// PRETAS=Black, VERDES=Green, ROXAS=Purple, DOURADAS=Gold, LARANJAS=Orange).
+model FpgTee {
+  id        String   @id // myFPG DpCourse value
+  course    String
+  tee       String   // myFPG colour name, e.g. "AMARELAS"
+  updatedAt DateTime @default(now())
+}

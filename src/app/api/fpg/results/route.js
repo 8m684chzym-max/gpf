@@ -21,7 +21,7 @@ import { openMyFpgSession, normaliseRecord } from "@/lib/myfpg";
 import { notifyFpgSyncProblem } from "@/lib/mail";
 import { FPG_ROUNDS_SINCE } from "@/lib/major";
 import { saveFpgResults } from "@/lib/fpgResults";
-import { eighteenEquivalent } from "@/lib/scoring";
+import { eighteenEquivalent, courseHandicapFor, courseHandicap9For } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -36,21 +36,43 @@ async function authorise(req) {
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/\b(golf|golfe|club|clube|course|campo|resort|the|de|do|da|e)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 
-// Find the GPF course for an FPG course name, or create it (with an "FPG" tee).
+// Courses and tees follow myFPG (Dec 2026): every myFPG course+tee is a GPF course + colour
+// tee, linked by Tee.fpgCourseId (the myFPG list is kept in gpf."FpgTee"). myFPG results name
+// the course exactly as myFPG does but not the tee, so the tee is inferred from the playing
+// handicap the FPG gave: the tee whose (9- or 18-hole) course handicap off that day's index
+// equals it. Fallback: Yellow (the usual men's tee), then any tee. Unknown course → created.
+const COLOUR_ORDER = ["Yellow", "White", "Blue", "Red", "Black", "Green", "Purple", "Gold", "Orange"];
+function inferTee(course, rec) {
+  const tees = course.tees.filter((t) => !/\(w\)/i.test(t.name));
+  const nine = rec.holes === 9;
+  if (rec.index != null && rec.playingHcp != null) {
+    const ph = Math.round(rec.playingHcp);
+    const hit = tees.filter((t) => t.rating != null && t.slope != null)
+      .filter((t) => (nine ? courseHandicap9For(rec.index, t, "front") : courseHandicapFor(rec.index, t)) === ph)
+      .sort((a, b) => COLOUR_ORDER.indexOf(a.name) - COLOUR_ORDER.indexOf(b.name))[0];
+    if (hit) return hit;
+  }
+  return tees.find((t) => t.name === "Yellow") || tees.find((t) => t.name === "White") || tees[0] || course.tees[0] || null;
+}
+
 async function courseAndTee(rec, courses) {
-  const key = norm(rec.course);
-  let course = key && courses.find((c) => { const k = norm(c.name); return k && (k === key || key.includes(k) || k.includes(key)); });
+  const exact = String(rec.course || "").trim();
+  let course = exact && courses.find((c) => c.name === exact);
+  if (!course) {
+    const key = norm(rec.course);
+    course = key && courses.find((c) => { const k = norm(c.name); return k && (k === key || key.includes(k) || k.includes(key)); });
+  }
   if (!course) {
     course = await prisma.course.create({
       data: { name: rec.course || "FPG course", par: rec.par ?? 72,
-        tees: { create: { name: rec.tee || "FPG", par: rec.par ?? 72, rating: rec.rating, slope: rec.slope != null ? Math.round(rec.slope) : null } } },
+        tees: { create: { name: "Yellow", par: rec.par ?? 72, rating: rec.rating, slope: rec.slope != null ? Math.round(rec.slope) : null } } },
       include: { tees: true },
     });
     courses.push(course);
     return { course, tee: course.tees[0], created: true };
   }
-  const tee = (rec.tee && course.tees.find((t) => norm(t.name) === norm(rec.tee))) || course.tees[0]
-    || await prisma.tee.create({ data: { courseId: course.id, name: rec.tee || "FPG", par: rec.par ?? course.par ?? 72, rating: rec.rating, slope: rec.slope != null ? Math.round(rec.slope) : null } });
+  const tee = inferTee(course, rec)
+    || await prisma.tee.create({ data: { courseId: course.id, name: "Yellow", par: rec.par ?? course.par ?? 72, rating: rec.rating, slope: rec.slope != null ? Math.round(rec.slope) : null } });
   return { course, tee, created: false };
 }
 
