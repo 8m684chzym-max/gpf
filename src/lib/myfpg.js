@@ -8,7 +8,8 @@
 //      → ASP.NET session cookies on my.fpg.pt
 //   3. POST my.fpg.pt/Home/PlayerResults.aspx/ResultsLST  { fed_code, pp:"N", … }
 //      → jTable JSON with the player's rounds.
-// Credentials come from FPG_USER / FPG_PASSWORD (Vercel env, never in the repo).
+// Service-account credentials come from FPG_USER / FPG_PASSWORD (Vercel env, never in the
+// repo). Members who link myFPG in their profile log in with their own (lib/secretBox.js).
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36";
 const AJAX = "https://area.my.fpg.pt/wp-admin/admin-ajax.php";
@@ -16,9 +17,11 @@ const LANDING = "https://my.fpg.pt/ExternalLandingPage.aspx";
 const RESULTS = "https://my.fpg.pt/Home/PlayerResults.aspx/ResultsLST";
 const timed = (ms = 20000) => AbortSignal.timeout(ms);
 
-export async function openMyFpgSession() {
-  const user = process.env.FPG_USER, password = process.env.FPG_PASSWORD;
-  if (!user || !password) throw new Error("FPG_USER / FPG_PASSWORD are not set in Vercel.");
+// creds: { user, password } — a member's own myFPG login (federation number + password).
+// Without creds it uses the GPF service account (FPG_USER / FPG_PASSWORD) — results import only.
+export async function openMyFpgSession(creds) {
+  const user = creds?.user ?? process.env.FPG_USER, password = creds?.password ?? process.env.FPG_PASSWORD;
+  if (!user || !password) throw new Error(creds ? "myFPG login and password are required." : "FPG_USER / FPG_PASSWORD are not set in Vercel.");
 
   // 1. WordPress AJAX login
   const form = new URLSearchParams({ action: "myfpg_login", user, password });
@@ -32,7 +35,7 @@ export async function openMyFpgSession() {
   let login;
   try { login = JSON.parse(await r1.text()); } catch { throw new Error("myFPG login: unexpected response"); }
   if (!(login?.sucess === true || login?.success === true) || !login.user_id || !login.auth_token) {
-    throw new Error(`myFPG login refused${login?.message ? `: ${String(login.message).replace(/<[^>]+>/g, "").slice(0, 160)}` : ""}`);
+    throw new MyFpgLoginError(`myFPG login refused${login?.message ? `: ${String(login.message).replace(/<[^>]+>/g, "").slice(0, 160)}` : ""}`);
   }
 
   // 2. Hand the token to my.fpg.pt and keep its session cookies
@@ -52,6 +55,39 @@ export async function openMyFpgSession() {
     url = new URL(loc, url).href;
   }
   if (!Object.keys(jar).length) throw new Error("myFPG: no session after login (the landing page may have changed).");
+
+  // Generic page access on my.fpg.pt with this session (used by lib/myfpgSubmit.js).
+  // get(url) follows redirects and returns { url, status, text }.
+  // post(url, body, contentType) does NOT follow: { status, location, text } — WebForms
+  // answers a successful postback with a 302, and the Location is the information.
+  let last = "https://my.fpg.pt/Default_Int.aspx";
+  const htmlHeaders = () => ({ "User-Agent": UA, Accept: "text/html,application/xhtml+xml", "Accept-Language": "pt-PT,pt;q=0.9", Cookie: cookie() });
+  async function get(target) {
+    let u = new URL(target, last).href;
+    for (let hop = 0; hop < 6; hop++) {
+      const r = await fetch(u, { headers: { ...htmlHeaders(), Referer: last }, redirect: "manual", signal: timed() });
+      keep(r);
+      const loc = r.headers.get("location");
+      const text = await r.text().catch(() => "");
+      if (!loc || r.status < 300 || r.status >= 400) { last = u; return { url: u, status: r.status, text }; }
+      u = new URL(loc, u).href;
+    }
+    throw new Error("myFPG: too many redirects");
+  }
+  async function post(target, body, contentType = "application/x-www-form-urlencoded") {
+    const u = new URL(target, last).href;
+    const r = await fetch(u, {
+      method: "POST",
+      headers: { ...htmlHeaders(), "Content-Type": contentType, Origin: "https://my.fpg.pt", Referer: u },
+      body, redirect: "manual", signal: timed(30000),
+    });
+    keep(r);
+    const loc = r.headers.get("location");
+    const text = await r.text().catch(() => "");
+    if (r.status < 300 || r.status >= 400) last = u;
+    return { status: r.status, location: loc ? new URL(loc, u).href : null, text };
+  }
+
   const referer = "https://my.fpg.pt/Home/PlayerResults.aspx";
 
   async function results(fedno, pageSize = 20) {
@@ -67,8 +103,10 @@ export async function openMyFpgSession() {
     if (data?.Result !== "OK") throw new Error(data?.Message || "Unexpected myFPG results response");
     return data.Records ?? [];
   }
-  return { results };
+  return { results, get, post, userId: String(login.user_id) };
 }
+
+export class MyFpgLoginError extends Error {}
 
 // ---- record helpers (field names as returned by ResultsLST) ----
 

@@ -1,9 +1,10 @@
 "use client";
 // "Register on myFPG" helper.
-// GPF never talks to the FPG: there's no public API, and submitting on a
-// player's behalf would mean holding their myFPG password. Instead we lay the
-// round out exactly as the myFPG "Novo Cartão Jogo" form asks for it, with
-// copy buttons, and send the player to myFPG to submit it themselves.
+// Manual path, for rounds that didn't go through myFPG automatically (members who
+// haven't linked myFPG in My profile, or rounds not played in Play — see
+// lib/myfpgSubmit.js for the automatic one). We lay the round out exactly as the
+// myFPG "Novo Cartão Jogo" form asks for it, with copy buttons, and send the
+// player to myFPG to submit it themselves.
 // The "registered" tick is a per-device reminder only (localStorage).
 import { useEffect, useRef, useState } from "react";
 import { Copy, Check, ExternalLink, ClipboardList, CircleCheck, Wand2, Bookmark } from "lucide-react";

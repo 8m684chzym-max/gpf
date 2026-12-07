@@ -60,11 +60,16 @@ function Setup({ onStart }) {
   const [f, setF] = useState({ teeId: "", hcp: "", witnessId: "", date: today() });
   const [others, setOthers] = useState([blankPlayer()]); // the rest of the group (up to 3)
   const [err, setErr] = useState("");
+  const [myfpg, setMyfpg] = useState(null); // { linked } — pre-register on myFPG at start?
+  const [toFpg, setToFpg] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [fpgErr, setFpgErr] = useState("");
   const [cm, setCm] = useState(null); // mapped course from ?course=<slug> (default Pinheirinho)
   useEffect(() => { setCm(courseBySlug(new URLSearchParams(window.location.search).get("course")) || DEFAULT_COURSE); }, []);
 
   useEffect(() => {
     if (!session?.user || !cm) return;
+    api("/api/profile/myfpg").then(setMyfpg).catch(() => setMyfpg(null));
     Promise.all([api("/api/courses"), api("/api/members"), api("/api/leaderboard")]).then(([cs, ms, lb]) => {
       const course = (cs.courses || []).find((c) => courseMapFor(c.name)?.slug === cm.slug);
       const rankHcp = (name) => (lb.road || []).find((r) => r.name === name)?.hcp ?? null;
@@ -97,11 +102,21 @@ function Setup({ onStart }) {
   const witnessId = memberPlayers.some((o) => o.memberId === f.witnessId) ? f.witnessId : memberPlayers[0]?.memberId || "";
   const allOk = okHcp(f.hcp) && filled.every((o) => okHcp(o.hcp));
 
-  const start = () => {
+  const witness = d.members.find((m) => m.id === witnessId);
+  // myFPG pre-registration (FPG Rule 2.1a(iii): before the round, with the marker = the witness).
+  const fpgReady = !!myfpg?.linked && !!witness?.fpgNumber;
+  const start = async (skipFpg = false) => {
     const players = [{ name: session.user.name, memberId: null, hcp: f.hcp },
       ...filled.map((o) => ({ name: o.memberId === GUEST ? o.name.trim() : o.name, memberId: o.memberId === GUEST ? null : o.memberId, hcp: o.hcp }))];
-    const w = d.members.find((m) => m.id === witnessId);
-    const r = newLive({ course: d.course, tee, players, witness: w, date: f.date });
+    let r = newLive({ course: d.course, tee, players, witness, date: f.date });
+    if (fpgReady && toFpg && !skipFpg) {
+      setFpgErr(""); setStarting(true);
+      try {
+        const c = await api("/api/myfpg/cards", { method: "POST", body: JSON.stringify({ date: f.date, teeId: tee.id, markerId: witness.id }) });
+        r = { ...r, myfpg: { cardId: c.cardId, time: c.time, course: c.course, marker: c.marker } };
+      } catch (e) { setFpgErr(e.message); setStarting(false); return; }
+      setStarting(false);
+    }
     saveLive(r); onStart(r);
     router.push(`/play/map?course=${cm.slug}&hole=1`);
   };
@@ -155,7 +170,20 @@ function Setup({ onStart }) {
             </select>
             <span className="hint">{memberPlayers.length ? "Your card goes to Rank witnessed by this member." : "Without a member in the group you can still keep score, but your card can't be submitted to Rank."}</span></label>
 
-          <button className="btn btn-primary" disabled={!tee || !allOk || !f.date} onClick={start}><Flag size={15} /> Start round on hole 1</button>
+          {myfpg?.linked && memberPlayers.length > 0 && (
+            <label className="hint" style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <input type="checkbox" checked={fpgReady && toFpg} disabled={!fpgReady} onChange={(e) => setToFpg(e.target.checked)} style={{ marginTop: 3 }} />
+              <span>{fpgReady
+                ? <>Pre-register this round on <b>myFPG</b> now, with {witness.name} (federado {witness.fpgNumber}) as marker. It&rsquo;s sent to the FPG when you finish.</>
+                : <>{witness?.name || "The witness"} has no FPG number on GPF, so this round can&rsquo;t go to myFPG.</>}</span>
+            </label>)}
+          {fpgErr && (
+            <div className="inline-err">{fpgErr}
+              <div className="btn-row" style={{ justifyContent: "flex-start", marginTop: 8 }}>
+                <button className="btn btn-ghost small-btn" onClick={() => start(true)}>Start without myFPG</button>
+              </div>
+            </div>)}
+          <button className="btn btn-primary" disabled={!tee || !allOk || !f.date || starting} onClick={() => start()}>{starting ? <Loader2 className="spin" size={15} /> : <Flag size={15} />} {starting ? "Pre-registering on myFPG…" : "Start round on hole 1"}</button>
           <Link href={`/play/map?course=${cm.slug}`} className="btn btn-ghost"><MapIcon size={15} /> Just look at the map</Link>
         </div>
       </div>
@@ -197,8 +225,20 @@ function Card({ live, setLive }) {
         gross: t.gross, partnerId: live.witnessId, holes: mine, source: "MANUAL",
         out: mine.slice(0, 9).reduce((s, x) => s + x, 0), in: mine.slice(9).reduce((s, x) => s + x, 0),
       }) });
-      clearLive(); setDone(res);
+      let fpg = null;
+      if (live.myfpg?.cardId && res?.id) {
+        try { fpg = { ok: true, ...(await api(`/api/myfpg/cards/${live.myfpg.cardId}`, { method: "POST", body: JSON.stringify({ roundId: res.id }) })) }; }
+        catch (e) { fpg = { ok: false, error: e.message, cardId: live.myfpg.cardId, roundId: res.id }; }
+      }
+      clearLive(); setDone({ ...res, fpg });
     } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const retryFpg = async () => {
+    const f0 = done?.fpg; if (!f0?.cardId) return;
+    setBusy(true);
+    try { const r = await api(`/api/myfpg/cards/${f0.cardId}`, { method: "POST", body: JSON.stringify({ roundId: f0.roundId }) }); setDone((d) => ({ ...d, fpg: { ok: true, ...r } })); }
+    catch (e) { setDone((d) => ({ ...d, fpg: { ...f0, error: e.message } })); }
     setBusy(false);
   };
   const discard = () => { if (confirm("Discard this round? The scores on this phone will be deleted.")) { clearLive(); setLive(null); } };
@@ -209,6 +249,14 @@ function Card({ live, setLive }) {
         <Check size={30} />
         <h2 className="page-h tight">Card submitted.</h2>
         <p className="muted" style={{ margin: 0 }}>{done.held ? done.message : `Gross ${t.gross}${done.points != null ? ` · ${done.points} Stableford points` : ""} — it's on Rank now.`}</p>
+        {done.fpg?.ok && <p className="muted" style={{ margin: 0 }}>Sent to myFPG{done.fpg.status ? ` — ${done.fpg.status}` : ""}.{done.fpg.late ? " It went after midnight, so the club sees it as late." : ""}</p>}
+        {done.fpg && !done.fpg.ok && (
+          <div className="inline-err" style={{ textAlign: "left" }}>Not sent to myFPG: {done.fpg.error}
+            <div className="btn-row" style={{ justifyContent: "flex-start", marginTop: 8 }}>
+              <button className="btn btn-ghost small-btn" disabled={busy} onClick={retryFpg}>{busy ? <Loader2 className="spin" size={14} /> : null} Try again</button>
+              <a className="btn btn-ghost small-btn" href="https://my.fpg.pt/Home/SingleScoresLST.aspx?PP=0" target="_blank" rel="noreferrer">Open myFPG</a>
+            </div>
+          </div>)}
         <div className="btn-row" style={{ justifyContent: "center" }}>
           <Link href="/rank" className="btn btn-primary">See Rank</Link>
           <Link href="/profile" className="btn btn-ghost">My rounds</Link>
@@ -239,7 +287,7 @@ function Card({ live, setLive }) {
       <div className="page-top">
         <div className="eyebrow">Live round · {live.courseName} · {live.teeName}</div>
         <h1 className="page-h">{mode === "match" && ms ? (ms.up === 0 || ms.winner === "H" ? ms.label : `${sideName(ms.up > 0 ? fmt.A : fmt.B)} ${ms.label}`) : t.played ? headline : "Your card."}</h1>
-        <p className="lede">{P.length} player{P.length > 1 ? "s" : ""} · {t.played}/{CARD_HOLES} holes · {witnessLine} · {live.date}</p>
+        <p className="lede">{P.length} player{P.length > 1 ? "s" : ""} · {t.played}/{CARD_HOLES} holes · {witnessLine} · {live.date}{live.myfpg ? ` · myFPG card ${live.myfpg.cardId} pre-registered ${live.myfpg.time}` : ""}</p>
       </div>
       <div className="btn-row" style={{ justifyContent: "flex-start" }}>
         <button className="btn btn-primary" onClick={() => router.push(`/play/map?course=${courseMapFor(live.courseName)?.slug || DEFAULT_COURSE.slug}&hole=${(mine.findIndex((s) => !s) + 1) || CARD_HOLES}`)}><MapIcon size={15} /> Back to the map</button>

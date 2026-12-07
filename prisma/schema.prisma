@@ -52,6 +52,12 @@ model User {
   hcpPrevious      Float?    // handicap before the last FPG update (for the Rank arrows)
   hcpChangedAt     DateTime? // when the FPG sync last changed declaredHandicap
   fpgResultsAt     DateTime? // last successful myFPG results import for this member (FPG-only Rank from then on)
+  // The member's own myFPG password, so GPF can pre-register and send their cards
+  // (login = fpgNumber). AES-256-GCM via lib/secretBox.js, bound to the user id. Opt-in,
+  // removable from My profile. Never returned to the browser.
+  myfpgSecret      String?
+  myfpgLinkedAt    DateTime?
+  myfpgError       String?   // last login problem (e.g. password changed at myFPG)
   createdAt        DateTime @default(now())
   rounds           Round[]  @relation("PlayerRounds")
   witnessRounds    Round[]  @relation("PartnerRounds")
@@ -63,6 +69,7 @@ model User {
   matchPlaysA      MatchPlay[]      @relation("MatchPlayA")
   matchPlaysB      MatchPlay[]      @relation("MatchPlayB")
   fpgResults       FpgResult[]
+  myfpgCards       MyFpgCard[]
 }
 
 model PasswordResetToken {
@@ -110,6 +117,7 @@ model Tee {
   par      Int
   holePars    Int[]  @default([]) // par per hole 1–18 (empty = unknown)
   strokeIndex Int[]  @default([]) // stroke index per hole 1–18 (empty = unknown)
+  fpgCourseId String? // myFPG course+tee id (DpCourse value), e.g. "790" = Lisbon Sports Club - AMARELAS; matched by name on first use
   rounds   Round[]
 }
 
@@ -146,6 +154,7 @@ model Round {
   fpgData         Json?     // the myFPG record as imported (differential, qualifying, index…)
   createdAt     DateTime    @default(now())
   scorecard     Scorecard?
+  myfpgCard     MyFpgCard?
 }
 
 model Scorecard {
@@ -331,4 +340,26 @@ model FpgResult {
   createdAt    DateTime @default(now())
 
   @@index([userId, date])
+}
+
+// A general-play card GPF created on myFPG for a member (lib/myfpgSubmit.js).
+// Pre-registered when the round starts in Play (with the marker), scores saved and sent
+// when it's finished. status: PREREGISTERED → SENT, or ERROR (see error; can be retried).
+model MyFpgCard {
+  id          String    @id // myFPG card id, e.g. "572591"
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roundId     String?   @unique
+  round       Round?    @relation(fields: [roundId], references: [id], onDelete: SetNull)
+  teeId       String
+  date        String    // YYYY-MM-DD, as registered at myFPG
+  time        String    // HH:MM (Lisbon), as registered
+  fpgCourse   String?   // myFPG course + tee label used
+  markerFedNo String
+  markerName  String?
+  status      String    @default("PREREGISTERED")
+  fpgStatus   String?   // status shown by myFPG after sending, e.g. "Approved (HCP)"
+  error       String?
+  createdAt   DateTime  @default(now())
+  sentAt      DateTime?
 }

@@ -4,6 +4,7 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Loader2, Pencil, Check, Download, Trash2, KeyRound, Shield, X, ClipboardList } from "lucide-react";
 import FpgCard, { fpgRegistered } from "@/components/FpgCard";
+import MyFpgLink from "@/components/MyFpgLink";
 import { api, fmtHcp } from "@/lib/client";
 
 export default function Profile() {
@@ -97,6 +98,8 @@ export default function Profile() {
               : `Used as your handicap until you have ${required} approved qualifying rounds (${me.count}/${required} so far), after which results take over via the WHS method.`}
         </div>
       </div>
+
+      <MyFpgLink />
 
       <div className="sec-h">Your data</div>
       <Account />
