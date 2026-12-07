@@ -1,6 +1,6 @@
 // Pre-register a general-play card on myFPG, with the marker — BEFORE the round starts
 // (FPG Handicap Rule 2.1a(iii)). Called by Play › Start round.
-// Body: { date: "YYYY-MM-DD", teeId, markerId }   → { cardId, marker, course }
+// Body: { date: "YYYY-MM-DD", teeId, markerId, nine?: "front"|"back" }   → { cardId, marker, course, holes }
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/guard";
@@ -34,23 +34,24 @@ export async function POST(req) {
 
   // Today: the time now. A later date: the time given, or 08:00.
   const time = date === now.date ? now.time : (/^\d{2}:\d{2}$/.test(b.time || "") ? b.time : "08:00");
+  const holes = b.nine === "back" ? "9b" : b.nine === "front" ? "9f" : "18";
   let cardId = null;
   try {
-    const reg = await preRegister(s, { date, time, description: "GPF", fpgCourseId: tee.fpgCourseId, courseName: tee.course.name, teeName: tee.name });
+    const reg = await preRegister(s, { date, time, description: "GPF", fpgCourseId: tee.fpgCourseId, courseName: tee.course.name, teeName: tee.name, holes });
     cardId = reg.cardId;
     if (!tee.fpgCourseId) await prisma.tee.update({ where: { id: tee.id }, data: { fpgCourseId: reg.course.value } }).catch(() => {});
     const m = await setMarker(s, cardId, marker.fpgNumber);
     await prisma.myFpgCard.create({ data: {
-      id: cardId, userId: user.id, teeId: tee.id, date, time, fpgCourse: reg.course.text,
+      id: cardId, userId: user.id, teeId: tee.id, date, time, holes, fpgCourse: reg.course.text,
       markerFedNo: marker.fpgNumber, markerName: m.name || marker.name, status: "PREREGISTERED",
     } });
-    await logAudit(user.name, "myfpg.preregister", cardId, `${date} ${time} ${reg.course.text} · marker ${marker.fpgNumber}`);
-    return NextResponse.json({ ok: true, cardId, time, course: reg.course.text, marker: { name: m.name || marker.name, fedNo: marker.fpgNumber, hcp: m.hcp || null } });
+    await logAudit(user.name, "myfpg.preregister", cardId, `${date} ${time} ${reg.course.text} · ${holes} · marker ${marker.fpgNumber}`);
+    return NextResponse.json({ ok: true, cardId, time, holes, course: reg.course.text, marker: { name: m.name || marker.name, fedNo: marker.fpgNumber, hcp: m.hcp || null } });
   } catch (e) {
     // The card may exist on myFPG without its marker: keep it so it can be fixed or deleted there.
     if (cardId) await prisma.myFpgCard.upsert({
       where: { id: cardId },
-      create: { id: cardId, userId: user.id, teeId: tee.id, date, time, markerFedNo: marker.fpgNumber, status: "ERROR", error: e.message },
+      create: { id: cardId, userId: user.id, teeId: tee.id, date, time, holes, markerFedNo: marker.fpgNumber, status: "ERROR", error: e.message },
       update: { status: "ERROR", error: e.message },
     }).catch(() => {});
     return NextResponse.json({ error: `myFPG: ${e.message}`, cardId }, { status: 502 });

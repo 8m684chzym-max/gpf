@@ -1,5 +1,6 @@
 // Server helpers: load the active competition and its rounds, shaped for scoring.
 import { prisma } from "@/lib/prisma";
+import { nineOf } from "@/lib/scoring";
 
 export async function getActiveCompetition() {
   let comp = await prisma.competition.findFirst({ where: { active: true }, orderBy: { year: "desc" } });
@@ -29,6 +30,7 @@ export async function getScopedRounds(competitionId) {
   return rounds.map((r) => ({
     id: r.id, userId: r.userId, type: r.type, roundNo: r.roundNo, status: r.status, date: r.date,
     gross: r.gross, parAtTee: r.tee?.par ?? 72, tee: r.tee, holes: r.scorecard?.holes ?? null,
+    nine: nineOf(r.holesPlayed, r.startHole),
     points: r.scorecard?.points ?? null,
     lockedPoints: r.lockedPoints, lockedIndex: r.lockedIndex, lockedCourseHcp: r.lockedCourseHcp,
     fpgScoreId: r.fpgScoreId, fpgOnly: !!(r.user?.fpgNumber && r.user?.fpgResultsAt),

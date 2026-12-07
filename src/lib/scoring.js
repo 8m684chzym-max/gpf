@@ -77,6 +77,7 @@ export function scoreD(gross, courseRating, slope) {
 // Informational only (no longer used for the competition): average of the best 3
 // score differentials.
 export function whsIndex(qs) {
+  qs = qs.filter((r) => !r.nine);
   if (!qs.length) return null;
   const diffs = qs.map((r) => {
     const courseRating = r.tee?.rating ?? r.parAtTee ?? 72;
@@ -161,6 +162,81 @@ export function exactStableford(holes, tee, ch) {
   }, 0);
 }
 
+// ── 9-hole rounds (WHS 2024, Rule 5.1b) ─────────────────────────────────────
+// A qualifying card can be 9 holes: the front (1–9) or back (10–18) of the tee.
+// round.nine = "front" | "back" (null = 18 holes); round.holes then has 9 scores.
+// GPF has 18-hole ratings only, so the nine is rated at half the Course Rating with the
+// 18-hole Slope (WHS would use the nine's own CR/SR — the difference is a fraction of a stroke).
+//   9-hole Course Handicap = (Index ÷ 2) × Slope/113 + (CR ÷ 2 − par of the nine)
+//   strokes go by the order of the 18-hole stroke indexes within the nine (1st … 9th)
+// For Rank (best 3, Stableford), a 9-hole card counts as its WHS 18-hole equivalent:
+//   the 9 holes played + the player's EXPECTED score on the 9 not played. WHS expected
+//   9-hole Score Differential = 0.52 × Index + 1.2 (USGA example: Index 14 → 8.5). In
+//   Stableford terms (points = 18 − (Diff − Index/2) × Slope/113 over 9 holes):
+//   equivalent = points on the 9 + 18 − (0.02 × Index + 1.2) × Slope/113
+// i.e. ~16–17 points for the unplayed nine — slightly under net par, as in WHS. Checked
+// against myFPG's own 9-hole results (18 pts @18.0 → 34; 20 @18.5 → 36; 15 @16.8 → 31,
+// matching the 18-hole differentials myFPG computed for those cards).
+export const NINES = { front: [0, 9], back: [9, 18] };
+export const nineOf = (holesPlayed, startHole) => (Number(holesPlayed) === 9 ? (Number(startHole) === 10 ? "back" : "front") : null);
+const sum = (a) => a.reduce((t, x) => t + (Number(x) || 0), 0);
+
+export function ninePar(tee, nine) {
+  const [a, b] = NINES[nine] || NINES.front;
+  return Array.isArray(tee?.holePars) && tee.holePars.length === 18 ? sum(tee.holePars.slice(a, b)) : Math.round((tee?.par ?? 72) / 2);
+}
+
+export function courseHandicap9For(index, tee, nine) {
+  if (index == null || !tee) return null;
+  const slope = tee.slope ?? 113;
+  const rating = (tee.rating ?? tee.par ?? 72) / 2;
+  return Math.round((index / 2) * (slope / 113) + (rating - ninePar(tee, nine)));
+}
+
+// Position (1–9) of a hole's 18-hole stroke index among the nine's stroke indexes.
+export const nineRank = (si, sisOfNine) => sisOfNine.filter((x) => x < si).length + 1;
+
+// Strokes received on the hole ranked `rank` (1 = hardest of the nine) for a 9-hole Course Handicap.
+export function strokesOnNineHole(rank, ch9) {
+  if (ch9 >= 0) return Math.floor(ch9 / 9) + (rank <= ch9 % 9 ? 1 : 0);
+  const p = -ch9;
+  return -(Math.floor(p / 9) + (rank > 9 - (p % 9) ? 1 : 0));
+}
+
+export function exactStableford9(holes, tee, ch9, nine) {
+  const range = NINES[nine];
+  if (ch9 == null || !range || !hasHoleData(tee) || !Array.isArray(holes) || holes.length !== 9) return null;
+  const sis = tee.strokeIndex.slice(range[0], range[1]);
+  return holes.reduce((s, x, k) => {
+    const score = Number(x);
+    if (!score) return s;
+    return s + Math.max(0, 2 + tee.holePars[range[0] + k] + strokesOnNineHole(nineRank(sis[k], sis), ch9) - score);
+  }, 0);
+}
+
+export function estimateStableford9(gross, tee, ch9, nine) {
+  if (ch9 == null || gross == null || !tee) return null;
+  return Math.max(0, Math.round(18 + ch9 + ninePar(tee, nine) - gross));
+}
+
+export const expectedNineDiff = (index) => 0.52 * index + 1.2;
+
+export function eighteenEquivalent(points9, index, slope) {
+  if (points9 == null || index == null) return null;
+  return Math.round(Number(points9) + 18 - (expectedNineDiff(index) - index / 2) * ((slope ?? 113) / 113));
+}
+
+// Stableford points on the nine actually played (null for 18-hole rounds).
+export function ninePoints(round, index) {
+  if (!round?.nine) return null;
+  const ch9 = courseHandicap9For(index, round.tee, round.nine);
+  const exact = exactStableford9(round.holes, round.tee, ch9, round.nine);
+  return exact != null ? exact : estimateStableford9(round.gross, round.tee, ch9, round.nine);
+}
+
+// Course Handicap a round is played off: 9-hole CH for a nine, 18-hole otherwise.
+export const roundCourseHcp = (round, index) => (round?.nine ? courseHandicap9For(index, round.tee, round.nine) : courseHandicapFor(index, round?.tee));
+
 // Net Stableford estimate from gross alone.
 // Playing to your Course Handicap is worth 36 pts; each net stroke better/worse
 // is ±1 pt, so points = 36 + CourseHandicap + Par − Gross (floored at 0).
@@ -177,6 +253,7 @@ export function estimateStableford(round, index) {
 // appointed index, never taken from the card (a card can be marked off a false handicap).
 // Exact per hole when the tee has par/SI data and all 18 scores exist; else from gross.
 export function roundPoints(round, index) {
+  if (round?.nine) return eighteenEquivalent(ninePoints(round, index), index, round.tee?.slope);
   const exact = exactStableford(round.holes, round.tee, courseHandicapFor(index, round.tee));
   return exact != null ? exact : estimateStableford(round, index);
 }
@@ -190,7 +267,7 @@ export function countedPoints(round, index) {
 
 // What to store when a card is submitted or its strokes are edited.
 export function lockFor(round, index) {
-  const ch = courseHandicapFor(index, round.tee);
+  const ch = roundCourseHcp(round, index);
   return { lockedIndex: index, lockedCourseHcp: ch, lockedPoints: roundPoints(round, index), lockedAt: new Date() };
 }
 
@@ -200,17 +277,21 @@ export function lockFor(round, index) {
 //   impliedCH     — Course Handicap the card's points imply (gross method)
 // flagged when hole scores ≠ gross, or the card claims more than 2 pts above the computed value.
 export function auditRound(round, index) {
-  const ch = courseHandicapFor(index, round.tee);
-  const computed = roundPoints(round, index);
-  const holes = Array.isArray(round.holes) && round.holes.length === 18 ? round.holes.map(Number) : null;
+  const n = round.nine ? 9 : 18;
+  const ch = roundCourseHcp(round, index);
+  // A card's own points are compared with what its strokes are worth over the holes it
+  // covers (9-hole points for a nine — the 18-hole equivalent only exists for Rank).
+  const computed = round.nine ? ninePoints(round, index) : roundPoints(round, index);
+  const holes = Array.isArray(round.holes) && round.holes.length === n ? round.holes.map(Number) : null;
   const holeSum = holes ? holes.reduce((s, x) => s + (x || 0), 0) : null;
   const holesMismatch = holeSum != null && round.gross != null && holeSum !== Number(round.gross);
   const card = round.points != null ? Number(round.points) : null;
-  const par = round.tee?.par ?? 72;
+  const par = round.nine ? ninePar(round.tee, round.nine) : (round.tee?.par ?? 72);
   const pointsGap = card != null && computed != null ? card - computed : null;
-  const impliedCH = card != null && round.gross != null ? card - 36 - par + Number(round.gross) : null;
+  const impliedCH = card != null && round.gross != null ? card - (round.nine ? 18 : 36) - par + Number(round.gross) : null;
   const flagged = holesMismatch || (pointsGap != null && pointsGap > 2);
-  return { ch, computed, card, pointsGap, impliedCH, holeSum, holesMismatch, flagged, exact: exactStableford(round.holes, round.tee, ch) != null };
+  const exact = round.nine ? exactStableford9(round.holes, round.tee, ch, round.nine) != null : exactStableford(round.holes, round.tee, ch) != null;
+  return { ch, computed, card, pointsGap, impliedCH, holeSum, holesMismatch, flagged, exact, nine: round.nine ?? null };
 }
 
 // Total Stableford points across a player's best `n` qualifying rounds.
@@ -229,8 +310,8 @@ export function bestPointsTotal(userId, rounds, index, n = 3) {
 export function roadRoundsFor(userId, rounds, index, n = 3) {
   const list = approvedQualifying(rounds, userId).map((r) => ({
     id: r.id, date: r.date ?? null, course: r.tee?.course?.name ?? null, tee: r.tee?.name ?? null,
-    gross: r.gross, slope: r.tee?.slope ?? 113,
-    ph: r.lockedCourseHcp ?? courseHandicapFor(index, r.tee), hcpIndex: r.lockedIndex ?? index, locked: r.lockedPoints != null, fpg: !!r.fpgScoreId,
+    gross: r.gross, slope: r.tee?.slope ?? 113, nine: r.nine ?? null,
+    ph: r.lockedCourseHcp ?? roundCourseHcp(r, index), hcpIndex: r.lockedIndex ?? index, locked: r.lockedPoints != null, fpg: !!r.fpgScoreId,
     points: countedPoints(r, index),
   }));
   const best = new Set(list.filter((x) => x.points != null).sort((a, b) => b.points - a.points).slice(0, n).map((x) => x.id));

@@ -153,6 +153,10 @@ model Round {
   fpgScoreId      String?   @unique // set when the round is (or was matched to) an official myFPG result
   fpgData         Json?     // the myFPG record as imported (differential, qualifying, index…)
   createdAt     DateTime    @default(now())
+  // 9-hole qualifying cards (WHS 2024): holesPlayed 9 + startHole 1 (front) or 10 (back).
+  // gross and scorecard.holes cover those 9 holes; lockedPoints is the 18-hole equivalent.
+  holesPlayed   Int         @default(18)
+  startHole     Int         @default(1)
   scorecard     Scorecard?
   myfpgCard     MyFpgCard?
 }
@@ -355,6 +359,7 @@ model MyFpgCard {
   date        String    // YYYY-MM-DD, as registered at myFPG
   time        String    // HH:MM (Lisbon), as registered
   fpgCourse   String?   // myFPG course + tee label used
+  holes       String    @default("18") // "18" | "9f" | "9b" (myFPG DpHoles)
   markerFedNo String
   markerName  String?
   status      String    @default("PREREGISTERED")

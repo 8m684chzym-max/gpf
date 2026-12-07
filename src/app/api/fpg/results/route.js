@@ -2,9 +2,9 @@
 // All of them (last 20) are stored for My profile › FPG rounds; only the ones below go to Rank.
 //
 // For each member with an FPG number, read their latest results from myFPG and
-// add the 18-hole, handicap-qualifying, status-OK rounds played on/after FPG_ROUNDS_SINCE as approved qualifying
+// add the 18- and 9-hole, handicap-qualifying, status-OK rounds played on/after FPG_ROUNDS_SINCE as approved qualifying
 // rounds, with the Stableford points the FPG calculated (handicap of the day) —
-// locked, like any GPF card. From the first successful import, Rank counts only
+// locked, like any GPF card (a 9-hole round as its WHS 18-hole equivalent). From the first successful import, Rank counts only
 // these official rounds for that member (best 3 Stableford).
 //
 // A GPF card the member already submitted for the same day is linked to the FPG
@@ -21,6 +21,7 @@ import { openMyFpgSession, normaliseRecord } from "@/lib/myfpg";
 import { notifyFpgSyncProblem } from "@/lib/mail";
 import { FPG_ROUNDS_SINCE } from "@/lib/major";
 import { saveFpgResults } from "@/lib/fpgResults";
+import { eighteenEquivalent } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -78,13 +79,19 @@ async function run(trigger, dry) {
       const all = raw.map((x) => normaliseRecord(x, m.fpgNumber));
       await saveFpgResults(m.id, all); // every round → My profile › FPG rounds
       const recs = all
-        .filter((x) => x.date && x.date >= FPG_ROUNDS_SINCE && x.holes === 18 && x.statusOk && x.hcpQualifying && x.gross != null && x.points != null);
+        .filter((x) => x.date && x.date >= FPG_ROUNDS_SINCE && (x.holes === 18 || x.holes === 9) && x.statusOk && x.hcpQualifying && x.gross != null && x.points != null);
       let added = 0, linked = 0;
       for (const rec of recs) {
         if (await prisma.round.findUnique({ where: { fpgScoreId: rec.id }, select: { id: true } })) continue;
         const day = new Date(`${rec.date}T12:00:00Z`);
         const fpgData = { ...rec };
-        const lock = { lockedPoints: Math.round(rec.points), lockedIndex: rec.index ?? m.declaredHandicap ?? null, lockedCourseHcp: rec.playingHcp != null ? Math.round(rec.playingHcp) : null, lockedAt: new Date() };
+        // A 9-hole FPG round counts as its WHS 18-hole equivalent (lib/scoring.js): myFPG's
+        // points on the 9 + the expected points on the 9 not played, off the index of the day.
+        const nine = rec.holes === 9;
+        const idx = rec.index ?? m.declaredHandicap ?? null;
+        const pts = nine ? eighteenEquivalent(rec.points, idx, rec.slope) : Math.round(rec.points);
+        if (pts == null) continue;
+        const lock = { lockedPoints: pts, lockedIndex: idx, lockedCourseHcp: rec.playingHcp != null ? Math.round(rec.playingHcp) : null, lockedAt: new Date() };
 
         // Same-day GPF card from this member → link it (FPG figures win).
         const card = await prisma.round.findFirst({
@@ -92,7 +99,7 @@ async function run(trigger, dry) {
             date: { gte: new Date(`${rec.date}T00:00:00Z`), lt: new Date(`${rec.date}T23:59:59Z`) } },
         });
         if (card) {
-          await prisma.round.update({ where: { id: card.id }, data: { fpgScoreId: rec.id, fpgData, ...lock, status: "APPROVED", reviewedBy: card.reviewedBy ?? "FPG import", reviewedAt: card.reviewedAt ?? new Date() } });
+          await prisma.round.update({ where: { id: card.id }, data: { fpgScoreId: rec.id, fpgData, ...lock, holesPlayed: nine ? 9 : 18, startHole: nine ? card.startHole : 1, status: "APPROVED", reviewedBy: card.reviewedBy ?? "FPG import", reviewedAt: card.reviewedAt ?? new Date() } });
           if (card.gross !== rec.gross) problems.push({ member: m.name, fedno: m.fpgNumber, error: `${rec.date}: GPF card gross ${card.gross} vs FPG ${rec.gross} — FPG points (${rec.points}) used.`, warning: true });
           linked++;
           continue;
@@ -101,7 +108,7 @@ async function run(trigger, dry) {
         if (created) problems.push({ member: m.name, fedno: m.fpgNumber, error: `New course created from FPG: "${course.name}" — check its tee data in Admin.`, warning: true });
         await prisma.round.create({
           data: {
-            userId: m.id, competitionId: comp.id, type: "QUALIFYING", date: day, courseId: course.id, teeId: tee.id, gross: rec.gross,
+            userId: m.id, competitionId: comp.id, type: "QUALIFYING", date: day, courseId: course.id, teeId: tee.id, gross: rec.gross, holesPlayed: nine ? 9 : 18,
             status: "APPROVED", reviewedBy: "FPG import", reviewedAt: new Date(), fpgScoreId: rec.id, fpgData, ...lock,
           },
         });

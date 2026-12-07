@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { courseBySlug, courseMapFor, DEFAULT_COURSE } from "@/lib/holes";
 import { api } from "@/lib/client";
-import { CARD_HOLES, loadLive, saveLive, holePoints, holesOf, setStroke, totals, strokesOn, parOf, siOf } from "@/lib/liveRound";
+import { holeRange, loadLive, saveLive, holePoints, holesOf, setStroke, totals, strokesOn, parOf, siOf } from "@/lib/liveRound";
 import {
   distance, along, toWorld, fromWorld, toScreen, fromScreen, fitLine, worldPerMetre, frontBack,
 } from "@/lib/geo";
@@ -59,14 +59,16 @@ function HoleMapInner({ cm }) {
   const [sketches, setSketches] = useState(null);
   const [live, setLive] = useState(null);           // individual round in progress (lib/liveRound.js)
   const liveHere = !!(live && courseMapFor(live.courseName)?.slug === cm.slug);
-  const nav = liveHere ? CARD_HOLES : HOLES.length; // holes you step through
+  // Holes you step through: the live card's (all 18, or its nine), else the course's.
+  const [navFrom, navTo] = liveHere ? holeRange(live) : [0, HOLES.length];
+  const step = (d) => setIdx((i) => { const n = navTo - navFrom; const k = Math.min(Math.max(i, navFrom), navTo - 1) - navFrom; return navFrom + ((k + d + n) % n); });
   // Opened from score entry: /play/map?hole=N
   useEffect(() => {
     const l = loadLive();
     setLive(l);
-    const max = l && courseMapFor(l.courseName)?.slug === cm.slug ? CARD_HOLES : HOLES.length;
+    const [lo, hi] = l && courseMapFor(l.courseName)?.slug === cm.slug ? holeRange(l) : [0, HOLES.length];
     const n = Number(new URLSearchParams(window.location.search).get("hole"));
-    if (n >= 1 && n <= max) setIdx(n - 1);
+    if (n >= lo + 1 && n <= hi) setIdx(n - 1); else if (lo > 0) setIdx(lo);
   }, [cm.slug, HOLES.length]);
   const userMoved = useRef(false);
   const fitOrigin = useRef(null);
@@ -358,7 +360,7 @@ function HoleMapInner({ cm }) {
 
       {/* Bottom: hole selector */}
       <div className="hm-bar" onPointerDown={(e) => e.stopPropagation()}>
-        <button className="hm-nav" onClick={() => setIdx((idx + nav - 1) % nav)} aria-label="Previous hole"><ChevronLeft size={24} /></button>
+        <button className="hm-nav" onClick={() => step(-1)} aria-label="Previous hole"><ChevronLeft size={24} /></button>
         <div className="hm-hole">
           <span className="hm-hole-n num">{String(hole.cardN).padStart(2, "0")}</span>
           <span className="hm-hole-meta"><b>PAR {hole.par}</b><br />S.I. {hole.si}{holeLen && !hole.virtual ? <> · {Math.round(holeLen)} m</> : cardLen ? <> · {cardLen} m</> : holeLen ? <> · {Math.round(holeLen)} m</> : null}</span>
@@ -368,7 +370,7 @@ function HoleMapInner({ cm }) {
         ) : (
           <Link href={`/play/round?course=${cm.slug}`} className="hm-score" aria-label="Start an individual round"><ClipboardList size={17} /><span>Score</span></Link>
         )}
-        <button className="hm-nav" onClick={() => setIdx((idx + 1) % nav)} aria-label="Next hole"><ChevronRight size={24} /></button>
+        <button className="hm-nav" onClick={() => step(1)} aria-label="Next hole"><ChevronRight size={24} /></button>
       </div>
       <div className="hm-attr">{showSketch ? <>{cm.name} · GPF yardage book · approximate</> : <>{cm.name} · Imagery © Esri, Maxar, Earthstar Geographics</>}</div>
     </div>

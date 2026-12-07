@@ -9,9 +9,8 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { ArrowLeft, Check, Flag, Loader2, Map as MapIcon, Plus, Trash2, X } from "lucide-react";
 import { api, fmtHcp } from "@/lib/client";
-import { strokesOnHole } from "@/lib/scoring";
 import { courseBySlug, courseMapFor, DEFAULT_COURSE } from "@/lib/holes";
-import { CARD_HOLES, MAX_PLAYERS, clearLive, courseHcp, holeNet, holePoints, holesOf, loadLive, mapHoleOf, matchFormats, matchState, newLive, parOf, saveLive, setStroke, siOf, strokesOn, totals } from "@/lib/liveRound";
+import { MAX_PLAYERS, cardHoles, holeRange, inPlay, strokesFor, clearLive, courseHcp, holeNet, holePoints, holesOf, loadLive, mapHoleOf, matchFormats, matchState, newLive, parOf, saveLive, setStroke, siOf, strokesOn, totals } from "@/lib/liveRound";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -39,7 +38,7 @@ function OtherRound({ live, want, onKeep, onDiscard }) {
         <Link href="/play" className="link small" style={{ display: "inline-flex", alignItems: "center", gap: 4, alignSelf: "flex-start" }}><ArrowLeft size={13} /> Play</Link>
         <div className="eyebrow">Start play · {want.name}</div>
         <h1 className="page-h">Round in progress elsewhere.</h1>
-        <p className="lede">You have a round at <b>{live.courseName}</b> on this phone ({t.played}/{CARD_HOLES} holes, {live.date}). Finish or discard it to start one at {want.name}.</p>
+        <p className="lede">You have a round at <b>{live.courseName}</b> on this phone ({t.played}/{cardHoles(live)} holes, {live.date}). Finish or discard it to start one at {want.name}.</p>
       </div>
       <div className="btn-row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
         <Link href={`/play/map?course=${want.slug}`} className="btn btn-primary"><MapIcon size={15} /> {want.name} map</Link>
@@ -57,7 +56,7 @@ function Setup({ onStart }) {
   const router = useRouter();
   const { data: session } = useSession();
   const [d, setD] = useState(null);
-  const [f, setF] = useState({ teeId: "", hcp: "", witnessId: "", date: today() });
+  const [f, setF] = useState({ teeId: "", hcp: "", witnessId: "", date: today(), nine: "" }); // nine: "" | "front" | "back"
   const [others, setOthers] = useState([blankPlayer()]); // the rest of the group (up to 3)
   const [err, setErr] = useState("");
   const [myfpg, setMyfpg] = useState(null); // { linked } — pre-register on myFPG at start?
@@ -88,7 +87,8 @@ function Setup({ onStart }) {
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const tee = d.tees.find((t) => t.id === f.teeId);
   const okHcp = (h) => h === "" || (!Number.isNaN(Number(h)) && Number(h) >= -10 && Number(h) <= 54);
-  const ch = (h) => (tee && h !== "" && okHcp(h) ? courseHcp({ tee, players: [{ hcp: Number(h) }] }) : null);
+  const ch = (h) => (tee && h !== "" && okHcp(h) ? courseHcp({ tee, nine: f.nine || null, players: [{ hcp: Number(h) }] }) : null);
+  const nineHoleCourse = cm.holes.length < 18; // e.g. Estoril Blue: 9 holes = one loop (the "front" of the card)
 
   const setOther = (i, patch) => setOthers((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const pickMember = (i, id) => {
@@ -108,17 +108,17 @@ function Setup({ onStart }) {
   const start = async (skipFpg = false) => {
     const players = [{ name: session.user.name, memberId: null, hcp: f.hcp },
       ...filled.map((o) => ({ name: o.memberId === GUEST ? o.name.trim() : o.name, memberId: o.memberId === GUEST ? null : o.memberId, hcp: o.hcp }))];
-    let r = newLive({ course: d.course, tee, players, witness, date: f.date });
+    let r = newLive({ course: d.course, tee, players, witness, date: f.date, nine: f.nine || null });
     if (fpgReady && toFpg && !skipFpg) {
       setFpgErr(""); setStarting(true);
       try {
-        const c = await api("/api/myfpg/cards", { method: "POST", body: JSON.stringify({ date: f.date, teeId: tee.id, markerId: witness.id }) });
+        const c = await api("/api/myfpg/cards", { method: "POST", body: JSON.stringify({ date: f.date, teeId: tee.id, markerId: witness.id, nine: f.nine || null }) });
         r = { ...r, myfpg: { cardId: c.cardId, time: c.time, course: c.course, marker: c.marker } };
       } catch (e) { setFpgErr(e.message); setStarting(false); return; }
       setStarting(false);
     }
     saveLive(r); onStart(r);
-    router.push(`/play/map?course=${cm.slug}&hole=1`);
+    router.push(`/play/map?course=${cm.slug}&hole=${f.nine === "back" ? 10 : 1}`);
   };
 
   return (
@@ -128,7 +128,7 @@ function Setup({ onStart }) {
         <div className="eyebrow">Start play · {d.course.name}</div>
         <h1 className="page-h">Your round.</h1>
         <p className="lede">Keep score for up to {MAX_PLAYERS} players — GPF members or guests — hole by hole. Your own card becomes a scorecard on Rank at the end, witnessed by a member in your group.</p>
-        {cm.holes.length < 18 && <p className="hint" style={{ margin: 0 }}>{cm.name} has {cm.holes.length} holes: the card is 18 holes, two loops — holes 10–18 are holes 1–9 again.</p>}
+        {nineHoleCourse && <p className="hint" style={{ margin: 0 }}>{cm.name} has {cm.holes.length} holes: an 18-hole card is two loops — holes 10–18 are holes 1–9 again. Or play one loop as a 9-hole round.</p>}
       </div>
       <div className="card form">
         <div className="round-edit" style={{ marginTop: 0, paddingTop: 0, borderTop: "none" }}>
@@ -140,10 +140,19 @@ function Setup({ onStart }) {
             <label className="field"><span className="label">Date</span>
               <input className="input" type="date" value={f.date} max={today()} onChange={(e) => set("date", e.target.value)} /></label>
           </div>
+          <label className="field"><span className="label">Holes</span>
+            <select className="input" value={f.nine} onChange={(e) => set("nine", e.target.value)}>
+              <option value="">18 holes</option>
+              {nineHoleCourse ? <option value="front">9 holes (one loop)</option> : <>
+                <option value="front">9 holes — front (1–9)</option>
+                <option value="back">9 holes — back (10–18)</option></>}
+            </select>
+            {f.nine && <span className="hint">A 9-hole card counts on Rank as its WHS 18-hole equivalent (your points on the 9 + your expected score on the other 9) and goes to myFPG as a 9-hole round.</span>}
+          </label>
 
           <label className="field"><span className="label">{session.user.name} (you) · handicap index <span className="muted">(GPF Rank: {fmtHcp(d.rankHcp)})</span></span>
             <input className="input" inputMode="decimal" value={f.hcp} onChange={(e) => set("hcp", e.target.value.replace(",", "."))} style={{ maxWidth: 160 }} />
-            <span className="hint">{ch(f.hcp) != null ? `Course handicap on this tee: ${ch(f.hcp)}. ` : ""}Rank always scores your card with your official handicap.</span></label>
+            <span className="hint">{ch(f.hcp) != null ? `${f.nine ? "9-hole course" : "Course"} handicap on this tee: ${ch(f.hcp)}. ` : ""}Rank always scores your card with your official handicap.</span></label>
 
           {others.map((o, i) => (
             <div key={i} className="field">
@@ -215,15 +224,18 @@ function Card({ live, setLive }) {
     const r = setStroke(live, p, i, n);
     saveLive(r); setLive(r);
   };
-  const complete = mine.every((s) => s);
+  const [from, to] = holeRange(live);
+  const played = mine.slice(from, to);
+  const complete = played.every((s) => s);
 
   const submit = async () => {
     setErr(""); setBusy(true);
     try {
       const res = await api("/api/rounds", { method: "POST", body: JSON.stringify({
         type: "QUALIFYING", date: live.date, courseId: live.courseId, teeId: live.teeId,
-        gross: t.gross, partnerId: live.witnessId, holes: mine, source: "MANUAL",
-        out: mine.slice(0, 9).reduce((s, x) => s + x, 0), in: mine.slice(9).reduce((s, x) => s + x, 0),
+        gross: t.gross, partnerId: live.witnessId, holes: played, source: "MANUAL",
+        holesPlayed: to - from, startHole: from + 1,
+        out: from === 0 ? mine.slice(0, 9).reduce((s, x) => s + x, 0) : null, in: to === 18 ? mine.slice(9).reduce((s, x) => s + x, 0) : null,
       }) });
       let fpg = null;
       if (live.myfpg?.cardId && res?.id) {
@@ -248,7 +260,7 @@ function Card({ live, setLive }) {
       <div className="card success" style={{ padding: 32 }}>
         <Check size={30} />
         <h2 className="page-h tight">Card submitted.</h2>
-        <p className="muted" style={{ margin: 0 }}>{done.held ? done.message : `Gross ${t.gross}${done.points != null ? ` · ${done.points} Stableford points` : ""} — it's on Rank now.`}</p>
+        <p className="muted" style={{ margin: 0 }}>{done.held ? done.message : `Gross ${t.gross}${done.nine ? ` on the ${done.nine} 9` : ""}${done.points != null ? (done.nine ? ` · ${done.ninePoints ?? "—"} pts, counting ${done.points} on Rank (18-hole equivalent)` : ` · ${done.points} Stableford points`) : ""} — it's on Rank now.`}</p>
         {done.fpg?.ok && <p className="muted" style={{ margin: 0 }}>Sent to myFPG{done.fpg.status ? ` — ${done.fpg.status}` : ""}.{done.fpg.late ? " It went after midnight, so the club sees it as late." : ""}</p>}
         {done.fpg && !done.fpg.ok && (
           <div className="inline-err" style={{ textAlign: "left" }}>Not sent to myFPG: {done.fpg.error}
@@ -287,10 +299,10 @@ function Card({ live, setLive }) {
       <div className="page-top">
         <div className="eyebrow">Live round · {live.courseName} · {live.teeName}</div>
         <h1 className="page-h">{mode === "match" && ms ? (ms.up === 0 || ms.winner === "H" ? ms.label : `${sideName(ms.up > 0 ? fmt.A : fmt.B)} ${ms.label}`) : t.played ? headline : "Your card."}</h1>
-        <p className="lede">{P.length} player{P.length > 1 ? "s" : ""} · {t.played}/{CARD_HOLES} holes · {witnessLine} · {live.date}{live.myfpg ? ` · myFPG card ${live.myfpg.cardId} pre-registered ${live.myfpg.time}` : ""}</p>
+        <p className="lede">{P.length} player{P.length > 1 ? "s" : ""} · {t.played}/{cardHoles(live)} holes{live.nine ? ` (${live.nine} 9)` : ""} · {witnessLine} · {live.date}{live.myfpg ? ` · myFPG card ${live.myfpg.cardId} pre-registered ${live.myfpg.time}` : ""}</p>
       </div>
       <div className="btn-row" style={{ justifyContent: "flex-start" }}>
-        <button className="btn btn-primary" onClick={() => router.push(`/play/map?course=${courseMapFor(live.courseName)?.slug || DEFAULT_COURSE.slug}&hole=${(mine.findIndex((s) => !s) + 1) || CARD_HOLES}`)}><MapIcon size={15} /> Back to the map</button>
+        <button className="btn btn-primary" onClick={() => router.push(`/play/map?course=${courseMapFor(live.courseName)?.slug || DEFAULT_COURSE.slug}&hole=${(played.findIndex((s) => !s) + 1 + from) || to}`)}><MapIcon size={15} /> Back to the map</button>
       </div>
 
       <div className="seg" role="tablist">
@@ -333,14 +345,14 @@ function Card({ live, setLive }) {
           {P.map((pl, p) => <span key={p} style={{ textAlign: "center", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{first(pl.name)}</span>)}
           {ms && <span style={{ textAlign: "center" }}>Res</span>}
         </div>
-        {mine.map((_, i) => (
+        {mine.map((_, i) => !inPlay(live, i) ? null : (
           <div key={i} className="board-row" style={{ display: "grid", gridTemplateColumns: cols, gap: 6, alignItems: "center", padding: "8px 12px" }}>
             <span className="num"><b>{i + 1}</b>{mapHoleOf(live, i)?.n !== i + 1 ? <span className="muted small"> ({mapHoleOf(live, i).n})</span> : null}</span>
             <span className="num">{parOf(live, i)}</span>
             <span className="num muted">{siOf(live, i)}</span>
             {P.map((pl, p) => {
               const inMatch = !ms || fmt.A.includes(p) || fmt.B.includes(p);
-              const dots = mode === "match" ? (inMatch && ms ? Math.max(0, strokesOnHole(siOf(live, i), ms.rx[p])) : 0) : Math.max(0, strokesOn(live, i, p));
+              const dots = mode === "match" ? (inMatch && ms ? Math.max(0, strokesFor(live, i, ms.rx[p])) : 0) : Math.max(0, strokesOn(live, i, p));
               const v = cell(p, i);
               return (
                 <span key={p} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, opacity: inMatch ? 1 : 0.4 }}>
@@ -354,10 +366,10 @@ function Card({ live, setLive }) {
             {ms && <span className="num" style={{ textAlign: "center", fontWeight: 700 }}>{ms.holes[i].win === "H" ? "½" : ms.holes[i].win ? first(P[(ms.holes[i].win === "A" ? fmt.A : fmt.B)[0]].name).slice(0, 3) + (fmt.kind === "fourball" ? "+" : "") : ""}</span>}
           </div>))}
         <div className="board-row" style={{ display: "grid", gridTemplateColumns: cols, gap: 6, alignItems: "center", padding: "10px 12px" }}>
-          <span className="muted small" style={{ gridColumn: "span 3" }}>Out / In<br />Total</span>
+          <span className="muted small" style={{ gridColumn: "span 3" }}>{live.nine ? (live.nine === "front" ? "Out" : "In") : "Out / In"}<br />Total</span>
           {P.map((pl, p) => { const x = totals(live, p); return (
             <span key={p} className="num" style={{ textAlign: "center", fontSize: 13 }}>
-              {half(p, 0, 9) || "—"} / {half(p, 9, 18) || "—"}<br />
+              {live.nine ? (x.gross || "—") : <>{half(p, 0, 9) || "—"} / {half(p, 9, 18) || "—"}</>}<br />
               <b>{mode === "stableford" ? `${x.points} pts` : mode === "net" ? (x.played ? x.net : "—") : x.gross || "—"}</b>
             </span>); })}
           {ms && <span />}
@@ -370,7 +382,7 @@ function Card({ live, setLive }) {
         <button className="btn btn-ghost" onClick={discard}><Trash2 size={15} /> Discard</button>
         <button className="btn btn-primary" disabled={!complete || busy || !live.witnessId} onClick={submit}>{busy ? <Loader2 className="spin" size={15} /> : <Check size={15} />} Finish &amp; submit to Rank</button>
       </div>
-      {!complete && <p className="hint" style={{ textAlign: "right", margin: 0 }}>Enter all 18 of your holes to submit.</p>}
+      {!complete && <p className="hint" style={{ textAlign: "right", margin: 0 }}>Enter all {to - from} of your holes to submit.</p>}
       {complete && !live.witnessId && <p className="hint" style={{ textAlign: "right", margin: 0 }}>No GPF member witness in this group, so it can&rsquo;t go to Rank. Discard it when you&rsquo;re done.</p>}
     </div>
   );
