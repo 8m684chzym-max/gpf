@@ -4,11 +4,11 @@
 // YOUR card is submitted as a qualifying round (POST /api/rounds), witnessed by a member
 // in the group. The other players' cards are for live scoring (Stableford, strokeplay, net,
 // match play) only. Independent of the Team Cup.
-import { courseHandicapFor, strokesOnHole } from "@/lib/scoring";
+import { courseHandicapFor, strokesOnHole, courseHandicap9For, strokesOnNineHole, nineRank, NINES } from "@/lib/scoring";
 import { courseMapFor, DEFAULT_COURSE } from "@/lib/holes";
 
 const KEY = "gpf-live-round-v1";
-export const CARD_HOLES = 18;
+export const CARD_HOLES = 18; // the card always has 18 slots; a 9-hole round uses half (live.nine)
 export const MAX_PLAYERS = 4;
 const blankHoles = () => Array(CARD_HOLES).fill(null);
 
@@ -36,9 +36,16 @@ export const mapHoleOf = (r, i) => { const h = mapHoles(r); return h[i % h.lengt
 export const parOf = (r, i) => r?.tee?.holePars?.[i] ?? mapHoleOf(r, i)?.par ?? 4;
 export const siOf = (r, i) => r?.tee?.strokeIndex?.[i] ?? mapHoleOf(r, i)?.si ?? i + 1;
 
+// 9-hole rounds: live.nine = "front" (holes 1–9) | "back" (10–18) | null (18 holes).
+// The 18 slots stay; only the nine's are played and submitted.
+export const holeRange = (r) => NINES[r?.nine] || [0, CARD_HOLES];
+export const cardHoles = (r) => { const [a, b] = holeRange(r); return b - a; };
+export const inPlay = (r, i) => { const [a, b] = holeRange(r); return i >= a && i < b; };
+
 // players: [{ name, memberId|null, hcp }] — first entry is you.
-export function newLive({ course, tee, players, witness, date }) {
+export function newLive({ course, tee, players, witness, date, nine = null }) {
   return {
+    nine: nine === "front" || nine === "back" ? nine : null,
     courseId: course.id, courseName: course.name,
     teeId: tee.id, teeName: tee.name,
     tee: { par: tee.par, rating: tee.rating, slope: tee.slope, holePars: tee.holePars, strokeIndex: tee.strokeIndex },
@@ -57,8 +64,21 @@ export const setStroke = (r, p, i, v) => ({
   ...r, players: r.players.map((pl, j) => (j === p ? { ...pl, holes: pl.holes.map((x, k) => (k === i ? v : x)) } : pl)),
 });
 
-export const courseHcp = (r, p = 0) => { const h = playerOf(r, p)?.hcp; return h == null ? null : courseHandicapFor(h, r.tee); };
-export const strokesOn = (r, i, p = 0) => { const ch = courseHcp(r, p); return ch == null ? 0 : strokesOnHole(siOf(r, i), ch); };
+// Course handicap for the round played: 9-hole CH on a nine (lib/scoring.js).
+export const courseHcp = (r, p = 0) => {
+  const h = playerOf(r, p)?.hcp;
+  if (h == null) return null;
+  return r?.nine ? courseHandicap9For(h, r.tee, r.nine) : courseHandicapFor(h, r.tee);
+};
+// Strokes received on hole i off a (course or match) handicap `ch`: on a nine, by the
+// hole's rank among the nine's stroke indexes.
+export function strokesFor(r, i, ch) {
+  if (!r?.nine) return strokesOnHole(siOf(r, i), ch);
+  const [a, b] = holeRange(r);
+  const sis = Array.from({ length: b - a }, (_, k) => siOf(r, a + k));
+  return strokesOnNineHole(nineRank(siOf(r, i), sis), ch);
+}
+export const strokesOn = (r, i, p = 0) => { const ch = courseHcp(r, p); return ch == null || !inPlay(r, i) ? 0 : strokesFor(r, i, ch); };
 
 // Stableford points on hole i (null when not played yet).
 export function holePoints(r, i, p = 0) {
@@ -76,7 +96,7 @@ export function holeNet(r, i, p = 0) {
 export function totals(r, p = 0) {
   let gross = 0, points = 0, played = 0, par = 0, net = 0;
   holesOf(r, p).forEach((s, i) => {
-    if (!s) return;
+    if (!s || !inPlay(r, i)) return;
     gross += s; played += 1; par += parOf(r, i);
     points += holePoints(r, i, p) ?? 0; net += holeNet(r, i, p);
   });
@@ -105,13 +125,15 @@ export function matchState(r, fmt) {
   const rx = Object.fromEntries(ids.map((p) => [p, ph[p] - low]));
   let up = 0, thru = 0, done = false, closedAt = null;
   const holes = [];
+  const [from, to] = holeRange(r), N = to - from;
   for (let i = 0; i < CARD_HOLES; i++) {
     const net = {};
+    if (i < from || i >= to) { holes.push({ win: null, net }); continue; }
     let all = true;
     for (const p of ids) {
       const s = holesOf(r, p)[i];
       if (!s) { all = false; continue; }
-      net[p] = s - strokesOnHole(siOf(r, i), rx[p]);
+      net[p] = s - strokesFor(r, i, rx[p]);
     }
     let win = null;
     if (all && !done) {
@@ -119,18 +141,18 @@ export function matchState(r, fmt) {
       const a = best(fmt.A), b = best(fmt.B);
       win = a < b ? "A" : b < a ? "B" : "H";
       if (win === "A") up++; else if (win === "B") up--;
-      thru = i + 1;
-      if (Math.abs(up) > CARD_HOLES - thru) { done = true; closedAt = thru; }
+      thru = i + 1 - from;
+      if (Math.abs(up) > N - thru) { done = true; closedAt = thru; }
     }
     holes.push({ win, net });
   }
-  if (!done && thru === CARD_HOLES) done = true;
-  const left = CARD_HOLES - thru;
+  if (!done && thru === N) done = true;
+  const left = N - thru;
   let winner = null, label;
   if (done) {
     winner = up > 0 ? "A" : up < 0 ? "B" : "H";
     if (winner === "H") label = "Halved";
-    else { const m = Math.abs(up), rem = CARD_HOLES - (closedAt ?? CARD_HOLES); label = rem > 0 ? `${m}&${rem}` : `${m} UP`; }
+    else { const m = Math.abs(up), rem = N - (closedAt ?? N); label = rem > 0 ? `${m}&${rem}` : `${m} UP`; }
   } else if (thru === 0) label = "Not started";
   else if (up === 0) label = `All square thru ${thru}`;
   else label = `${Math.abs(up)} UP thru ${thru}${Math.abs(up) === left ? " · dormie" : ""}`;

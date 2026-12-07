@@ -2,8 +2,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { Loader2, Pencil, Check, Download, Trash2, KeyRound, Shield, X, ClipboardList } from "lucide-react";
-import FpgCard, { fpgRegistered } from "@/components/FpgCard";
+import { Loader2, Pencil, Check, Download, Trash2, KeyRound, Shield, X } from "lucide-react";
 import MyFpgLink from "@/components/MyFpgLink";
 import { api, fmtHcp } from "@/lib/client";
 
@@ -124,10 +123,10 @@ function RoundRow({ r, locked, onDelete, onSaved }) {
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [fpg, setFpg] = useState(false);
-  const [fpgDone, setFpgDone] = useState(false);
-  useEffect(() => { setFpgDone(fpgRegistered(r.id)); }, [r.id]);
-  const hasCard = r.scorecard?.holes?.length === 18;
+  const nHoles = r.holesPlayed === 9 ? 9 : 18;
+  const firstHole = nHoles === 9 && r.startHole === 10 ? 10 : 1;
+  const hasCard = r.scorecard?.holes?.length === nHoles;
+  const onFpg = r.myfpgCard?.status === "SENT" || !!r.fpgScoreId;
 
   const start = async () => {
     setErr(""); setOpen(true);
@@ -163,16 +162,14 @@ function RoundRow({ r, locked, onDelete, onSaved }) {
     <div className="card row-card col">
       <div className="row-head">
         <div><div className="row-title">{r.course?.name} · {r.tee?.name}</div>
-          <div className="muted small">{r.date?.slice(0, 10)} · {r.type === "WEEKEND" ? "GPF Open" : "Qualifying"}{r.partner?.name ? ` · witness ${r.partner.name}` : ""}{r.status === "REJECTED" && r.rejectReason ? ` · ${r.rejectReason}` : ""}</div></div>
+          <div className="muted small">{r.date?.slice(0, 10)} · {r.type === "WEEKEND" ? "GPF Open" : "Qualifying"}{nHoles === 9 ? ` · 9 holes (${firstHole === 10 ? "back" : "front"})` : ""}{r.partner?.name ? ` · witness ${r.partner.name}` : ""}{r.status === "REJECTED" && r.rejectReason ? ` · ${r.rejectReason}` : ""}</div></div>
         <div className="row-right"><div className="gross">{r.gross}</div>{statusBadge(r.status)}
-          {fpgDone && <span className="badge badge-ok" title="Registered on myFPG">FPG</span>}
-          {r.status !== "REJECTED" && !open && <button className={`icon-btn${fpg ? " on" : ""}`} title="Register on myFPG" aria-label="Register on myFPG" onClick={() => setFpg((v) => !v)}><ClipboardList size={15} /></button>}
+          {onFpg && <span className="badge badge-ok" title={r.myfpgCard?.fpgStatus ? `myFPG: ${r.myfpgCard.fpgStatus}` : "On myFPG"}>FPG</span>}
           {!locked && !open && <button className="icon-btn" title="Edit this round" aria-label="Edit this round" onClick={start}><Pencil size={15} /></button>}
           {!locked && !open && <button className="icon-btn" title="Delete this round" aria-label="Delete this round" onClick={onDelete}><Trash2 size={15} /></button>}
           {open && <button className="icon-btn" title="Close" aria-label="Close editor" onClick={() => setOpen(false)}><X size={15} /></button>}
         </div>
       </div>
-      {fpg && !open && <FpgCard round={r} onChange={setFpgDone} />}
       {open && (!opts || !f ? <div className="muted small" style={{ paddingTop: 12 }}><Loader2 className="spin" size={14} /> Loading…</div> : (
         <div className="round-edit">
           <div className="row2">
@@ -198,8 +195,8 @@ function RoundRow({ r, locked, onDelete, onSaved }) {
           {f.holes && (
             <div className="field"><span className="label">Hole scores <span className="muted">(gross is their total)</span></span>
               <div className="holes-grid">{f.holes.map((h, i) => (
-                <label key={i} className="hole-cell"><span className="hole-no">{i + 1}</span>
-                  <input className="hole-in" inputMode="numeric" value={h} onChange={(e) => setHole(i, e.target.value)} aria-label={`Hole ${i + 1}`} /></label>))}</div>
+                <label key={i} className="hole-cell"><span className="hole-no">{i + firstHole}</span>
+                  <input className="hole-in" inputMode="numeric" value={h} onChange={(e) => setHole(i, e.target.value)} aria-label={`Hole ${i + firstHole}`} /></label>))}</div>
             </div>)}
           {err && <div className="inline-err">{err}</div>}
           <div className="btn-row">
@@ -280,7 +277,7 @@ function FpgRounds() {
       <div className="sec-h">FPG rounds ({f.rounds.length})</div>
       <p className="hint" style={{ margin: 0 }}>
         Your rounds as registered at the FPG (federation nº {f.fpgNumber}), imported every Monday{f.importedAt ? ` — last import ${new Date(f.importedAt).toLocaleDateString("pt-PT")}` : ""}.
-        Rank counts the 18-hole, handicap-qualifying ones from 9 November 2026 (<span className="badge badge-ok">Rank</span>).
+        Rank counts the handicap-qualifying ones from 9 November 2026 (<span className="badge badge-ok">Rank</span>) — a 9-hole round as its WHS 18-hole equivalent.
       </p>
       {f.error && <div className="hint" style={{ color: "var(--bad)" }}>{f.error}</div>}
       {f.rounds.length === 0 ? <div className="card empty">No FPG rounds imported yet.</div> : (

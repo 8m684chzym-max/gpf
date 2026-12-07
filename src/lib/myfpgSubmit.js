@@ -197,13 +197,16 @@ export async function setMarker(s, cardId, fedNo) {
   return marker;
 }
 
-// 3. Hole scores. holes: 18 numbers; null/0 = hole not finished (myFPG applies its own max).
-export async function saveScores(s, cardId, holes) {
-  if (!Array.isArray(holes) || holes.length !== 18) throw new Error("myFPG needs the 18 hole scores.");
+// 3. Hole scores. holes: 18 numbers, or 9 for a 9-hole card starting at hole `startHole`
+// (1 = front, 10 = back; registered with DpHoles 9f / 9b). null/0 = hole not finished
+// (myFPG applies its own max). The other nine's fields are left as myFPG has them.
+export async function saveScores(s, cardId, holes, startHole = 1) {
+  if (!Array.isArray(holes) || (holes.length !== 18 && holes.length !== 9)) throw new Error("myFPG needs 9 or 18 hole scores.");
+  const first = holes.length === 9 && Number(startHole) === 10 ? 10 : 1;
   const page = await load(s, cardUrl(cardId));
   const form = readForm(page.text);
   holes.forEach((v, i) => {
-    const n = i + 1, strokes = Number(v) || 0;
+    const n = i + first, strokes = Number(v) || 0;
     form[F(`inpScoreH${n}`)] = String(strokes);
     if (strokes > 0) delete form[`chkFuro${n}`]; else form[`chkFuro${n}`] = "on";
   });
@@ -212,8 +215,8 @@ export async function saveScores(s, cardId, holes) {
   if (r.status >= 400) throw new Error(pageMessage(r.text) || `myFPG didn't save the scores (HTTP ${r.status}).`);
   // Read back what myFPG kept.
   const back = readForm(r.status === 200 ? r.text : (await load(s, cardUrl(cardId))).text);
-  const bad = holes.findIndex((v, i) => Number(back[F(`inpScoreH${i + 1}`)] ?? -1) !== (Number(v) || 0));
-  if (bad >= 0) throw new Error(pageMessage(r.text) || `myFPG didn't keep the score on hole ${bad + 1}.`);
+  const bad = holes.findIndex((v, i) => Number(back[F(`inpScoreH${i + first}`)] ?? -1) !== (Number(v) || 0));
+  if (bad >= 0) throw new Error(pageMessage(r.text) || `myFPG didn't keep the score on hole ${bad + first}.`);
 }
 
 // 4. Send to the FPG. Returns the status shown in the cards list (e.g. "Approved (HCP)").

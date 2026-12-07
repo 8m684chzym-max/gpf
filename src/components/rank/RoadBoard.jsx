@@ -41,7 +41,7 @@ function RoundsDetail({ rounds, row }) {
           <tbody>{rounds.map((x) => (
             <tr key={x.id} style={{ opacity: x.counted ? 1 : 0.55 }}>
               <td style={{ ...cell, textAlign: "left" }} className="num">{x.date ? String(x.date).slice(0, 10) : "—"}</td>
-              <td style={{ ...cell, textAlign: "left", whiteSpace: "normal" }}>{x.course ?? "—"}{x.tee ? <span className="muted"> · {x.tee}</span> : null}{x.fpg && <span className="badge badge-ok" style={{ marginLeft: 6 }} title="Official round imported from myFPG">FPG</span>}</td>
+              <td style={{ ...cell, textAlign: "left", whiteSpace: "normal" }}>{x.course ?? "—"}{x.tee ? <span className="muted"> · {x.tee}</span> : null}{x.fpg && <span className="badge badge-ok" style={{ marginLeft: 6 }} title="Official round imported from myFPG">FPG</span>}{x.nine && <span className="badge" style={{ marginLeft: 6 }} title={`9 holes (${x.nine}) — counted as the WHS 18-hole equivalent`}>9h</span>}</td>
               <td style={cell} className="num">{x.gross ?? "—"}</td>
               <td style={cell} className="num">{x.hcpIndex != null ? fmtHcp(x.hcpIndex) : "—"}</td>
               <td style={cell} className="num">{x.ph ?? "—"}</td>
@@ -49,7 +49,7 @@ function RoundsDetail({ rounds, row }) {
               <td style={cell}>{x.counted ? <Check size={14} aria-label="counts" /> : null}</td>
             </tr>))}</tbody>
         </table>)}
-      <div className="muted small" style={{ marginTop: 4 }}><Check size={12} /> = one of the 3 best rounds counted in the total · points are locked at the index the player had when the card was submitted</div>
+      <div className="muted small" style={{ marginTop: 4 }}><Check size={12} /> = one of the 3 best rounds counted in the total · points are locked at the index the player had when the card was submitted{rounds.some((x) => x.nine) ? " · 9h = 9-hole card (gross and course hcp for the 9), counted as its WHS 18-hole equivalent: points on the 9 + expected points on the other 9" : ""}</div>
       {row?.perRound != null && (
         <div style={{ marginTop: 6 }}>
           Hcp {fmtHcp(row.hcp)} · best 3 = {row.points} pts ({row.perRound > 0 ? "+" : ""}{row.perRound} a round vs 36)

@@ -4,7 +4,6 @@ import { Camera, Upload, Loader2, AlertCircle, Sparkles, CircleCheck, Plus, User
 import { MAJOR } from "@/lib/major";
 import { api } from "@/lib/client";
 import { prepareScorecardImage } from "@/lib/scorecardImage";
-import FpgCard from "@/components/FpgCard";
 
 function fileToB64(file) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(",")[1]); r.onerror = rej; r.readAsDataURL(file); });
@@ -24,7 +23,7 @@ export default function Submit() {
   const [newRating, setNewRating] = useState("");
   const [newSlope, setNewSlope] = useState("");
   const TEE_COLOURS = ["White", "Yellow", "Black", "Blue", "Red"];
-  const blank = { type: "QUALIFYING", roundNo: 1, date: new Date().toISOString().slice(0, 10), courseId: "", teeId: "", gross: "", partnerId: "", points: "", cardHandicap: "", holes: Array(18).fill(""), fairwaysPct: "", girPct: "", putts: "", source: "MANUAL" };
+  const blank = { type: "QUALIFYING", roundNo: 1, date: new Date().toISOString().slice(0, 10), courseId: "", teeId: "", gross: "", partnerId: "", points: "", cardHandicap: "", holes: Array(18).fill(""), nine: "", fairwaysPct: "", girPct: "", putts: "", source: "MANUAL" };
   const [f, setF] = useState(blank);
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
 
@@ -39,8 +38,11 @@ export default function Submit() {
   }, []);
 
   const course = courses.find((c) => c.id === f.courseId);
-  const out = sum(f.holes.slice(0, 9)), inn = sum(f.holes.slice(9, 18));
-  const filled = f.holes.filter((h) => h !== "").length;
+  // f.nine: "" = 18 holes, "front" = holes 1–9, "back" = holes 10–18 (qualifying only).
+  const [from, to] = f.nine === "back" ? [9, 18] : f.nine === "front" ? [0, 9] : [0, 18];
+  const played = f.holes.slice(from, to);
+  const out = f.nine === "back" ? 0 : sum(f.holes.slice(0, 9)), inn = f.nine === "front" ? 0 : sum(f.holes.slice(9, 18));
+  const filled = played.filter((h) => h !== "").length;
   const valid = !addingCourse && f.date && f.courseId && f.teeId && f.gross !== "" && (f.type !== "QUALIFYING" || f.partnerId);
 
   const resetNewCourse = () => { setNewCourseName(""); setNewCoursePar(""); setNewTee("White"); setNewRating(""); setNewSlope(""); };
@@ -64,21 +66,16 @@ export default function Submit() {
   };
 
   const submit = async () => {
-    const holes = filled === 18 ? f.holes.map(Number) : [];
+    const holes = filled === to - from ? played.map(Number) : [];
     try {
       const res = await api("/api/rounds", { method: "POST", body: JSON.stringify({
         type: f.type, roundNo: f.roundNo, date: f.date, courseId: f.courseId, teeId: f.teeId, gross: Number(f.gross),
         partnerId: f.partnerId || null, source: f.source, holes, out: out || null, in: inn || null,
+        holesPlayed: f.nine ? 9 : 18, startHole: f.nine === "back" ? 10 : 1,
         points: f.points === "" ? null : Number(f.points), cardHandicap: f.cardHandicap === "" ? null : Number(f.cardHandicap), fairwaysPct: f.fairwaysPct === "" ? null : Number(f.fairwaysPct),
         girPct: f.girPct === "" ? null : Number(f.girPct), putts: f.putts === "" ? null : Number(f.putts),
       }) });
-      const c = courses.find((x) => x.id === f.courseId);
-      setDone({ ...res, round: {
-        id: res.id, date: f.date, gross: Number(f.gross), course: c ? { name: c.name } : null,
-        tee: c?.tees?.find((t) => t.id === f.teeId) || null,
-        scorecard: holes.length === 18 ? { holes } : null,
-        partner: (() => { const m = members.find((x) => x.id === f.partnerId); return m ? { name: m.name, fpgNumber: m.fpgNumber || null } : null; })(),
-      } });
+      setDone(res);
     } catch (e) { alert(e.message); }
   };
 
@@ -86,10 +83,11 @@ export default function Submit() {
     <div className="stack"><div className="card success">{done.held ? <AlertCircle size={40} /> : <CircleCheck size={40} />}<h3>{done.held ? "Sent for review" : "Round added"}</h3>
       {done.held
         ? <p className="muted">{done.message} It will count once the committee approves it.</p>
-        : <p className="muted">It's on the boards now{done.points != null ? ` — worth ${done.points} Stableford points off your registered index ${done.index ?? ""} (course handicap ${done.courseHcp ?? "—"}). These points are locked: later handicap changes won't rescore this card` : ""}. The committee can still edit or remove it from Admin if anything looks off.</p>}
+        : <p className="muted">It's on the boards now{done.points != null ? (done.nine
+            ? ` — ${done.ninePoints ?? "—"} Stableford points on the ${done.nine} 9 off your registered index ${done.index ?? ""} (9-hole course handicap ${done.courseHcp ?? "—"}), which counts on Rank as ${done.points} points (WHS 18-hole equivalent: your expected score added for the 9 not played). These points are locked: later handicap changes won't rescore this card`
+            : ` — worth ${done.points} Stableford points off your registered index ${done.index ?? ""} (course handicap ${done.courseHcp ?? "—"}). These points are locked: later handicap changes won't rescore this card`) : ""}. The committee can still edit or remove it from Admin if anything looks off.</p>}
       {done.hcpNote && <p className="ocr-note">{done.hcpNote}</p>}
-      <button className="btn btn-primary" onClick={() => { setF(blank); setDone(false); }}>Submit another</button></div>
-      {done.round && !done.held && <div className="card"><FpgCard round={done.round} /></div>}</div>
+      <button className="btn btn-primary" onClick={() => { setF(blank); setDone(false); }}>Submit another</button></div></div>
   );
 
   const memberOptions = members.filter((m) => m.role !== "ADMIN");
@@ -112,7 +110,7 @@ export default function Submit() {
       )}
       <div className="card form">
         <div className="grid2">
-          <label className="field"><span className="label">Round type</span><select className="input" value={f.type} onChange={(e) => { const t = e.target.value; setF((p) => ({ ...p, type: t, ...(t === "WEEKEND" ? { date: MAJOR.dateISO, roundNo: 1 } : {}) })); }}>
+          <label className="field"><span className="label">Round type</span><select className="input" value={f.type} onChange={(e) => { const t = e.target.value; setF((p) => ({ ...p, type: t, ...(t === "WEEKEND" ? { date: MAJOR.dateISO, roundNo: 1, nine: "" } : {}) })); }}>
             <option value="QUALIFYING">Qualifying (Road to GPF)</option><option value="WEEKEND">GPF Open</option></select></label>
           {f.type === "WEEKEND" ? (
             <label className="field"><span className="label">Round</span><input className="input" readOnly value={`${MAJOR.dateLabel} · ${MAJOR.course}`} /></label>
@@ -156,13 +154,20 @@ export default function Submit() {
         <div className="grid2">
           <label className="field"><span className="label">Tee</span><select className="input" value={f.teeId} onChange={(e) => set("teeId", e.target.value)} disabled={addingCourse}>
             {course?.tees?.map((t) => <option key={t.id} value={t.id}>{t.name} · par {t.par}</option>)}</select></label>
-          <label className="field"><span className="label">Gross score</span><input className="input" inputMode="numeric" value={f.gross} onChange={(e) => set("gross", e.target.value)} placeholder="e.g. 91" /></label>
+          <label className="field"><span className="label">Gross score{f.nine ? " (9 holes)" : ""}</span><input className="input" inputMode="numeric" value={f.gross} onChange={(e) => set("gross", e.target.value)} placeholder={f.nine ? "e.g. 45" : "e.g. 91"} /></label>
         </div>
+        {f.type === "QUALIFYING" && (
+          <label className="field"><span className="label">Holes played</span>
+            <select className="input" value={f.nine} onChange={(e) => set("nine", e.target.value)}>
+              <option value="">18 holes</option><option value="front">9 holes — front (1–9)</option><option value="back">9 holes — back (10–18)</option>
+            </select>
+            {f.nine && <span className="hint">A 9-hole card counts on Rank as its WHS 18-hole equivalent: your points on the 9 plus your expected score on the 9 not played.</span>}
+          </label>)}
         <details className="more"><summary>Add hole-by-hole &amp; stats (optional)</summary>
-          <div className="holes-grid">{f.holes.map((h, i) => (
+          <div className="holes-grid">{f.holes.map((h, i) => (i < from || i >= to) ? null : (
             <div key={i} className="hole-cell"><span className="hole-no">{i + 1}</span>
               <input className="hole-in" inputMode="numeric" value={h} onChange={(e) => { const arr = [...f.holes]; arr[i] = e.target.value; set("holes", arr); }} /></div>))}</div>
-          <div className="outin"><span>OUT <b>{out || "—"}</b></span><span>IN <b>{inn || "—"}</b></span><span>Total <b>{out + inn || "—"}</b></span>
+          <div className="outin">{f.nine !== "back" && <span>OUT <b>{out || "—"}</b></span>}{f.nine !== "front" && <span>IN <b>{inn || "—"}</b></span>}<span>Total <b>{out + inn || "—"}</b></span>
             <button className="link" type="button" onClick={() => set("gross", String(out + inn))} disabled={!(out + inn)}>Use as gross</button></div>
           <div className="grid3">
             <label className="field"><span className="label">Points on card</span><input className="input" inputMode="numeric" value={f.points} onChange={(e) => set("points", e.target.value)} /></label>
@@ -266,8 +271,11 @@ function imageToJpegB64(file, maxDim = 2000, quality = 0.9) {
   const edit = (k, v) => setData((p) => ({ ...p, [k]: v }));
   const matched = fuzzyMatchCourse(data?.course, courses || []);
   const apply = async () => {
-    const holes = Array.isArray(data.holes) && data.holes.length === 18 ? data.holes.map((x) => String(x)) : Array(18).fill("");
-    const out = { gross: data.totalGross === "" ? "" : String(data.totalGross), points: data.points === "" ? "" : String(data.points), cardHandicap: data.cardHandicap === "" || data.cardHandicap == null ? "" : String(data.cardHandicap), holes,
+    // A 9-hole card read from the photo goes in as the front nine (switch to back if needed).
+    const nine9 = Array.isArray(data.holes) && data.holes.length === 9;
+    const holes = Array.isArray(data.holes) && data.holes.length === 18 ? data.holes.map((x) => String(x))
+      : nine9 ? [...data.holes.map((x) => String(x)), ...Array(9).fill("")] : Array(18).fill("");
+    const out = { nine: nine9 ? "front" : "", gross: data.totalGross === "" ? "" : String(data.totalGross), points: data.points === "" ? "" : String(data.points), cardHandicap: data.cardHandicap === "" || data.cardHandicap == null ? "" : String(data.cardHandicap), holes,
       fairwaysPct: data.fairwaysPct === "" ? "" : String(data.fairwaysPct), girPct: data.girPct === "" ? "" : String(data.girPct), putts: data.putts === "" ? "" : String(data.putts) };
 
     let courseId = matched?.id, teeId = matched?.tees?.[0]?.id;
