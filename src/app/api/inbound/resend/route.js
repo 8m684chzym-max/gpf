@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { processHole19Email } from "@/lib/inboundRound";
 import { logAudit } from "@/lib/data";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -25,7 +26,17 @@ function verify(payload, h) {
   });
 }
 
+// Fallback while there is no full-access RESEND_API_KEY: an admin can stash the email body in
+// gpf."InboundEmail" (id = Resend email id) and replay the webhook event.
+async function stashed(id) {
+  const rows = await prisma.$queryRaw`SELECT id, "from", html FROM gpf."InboundEmail" WHERE id = ${id} LIMIT 1`;
+  return rows[0] || null;
+}
+
 async function fetchReceived(id) {
+  const s = await stashed(id).catch(() => null);
+  if (s) return s;
+  if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY missing and no stashed email");
   const r = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}` }, signal: AbortSignal.timeout(15000),
   });
