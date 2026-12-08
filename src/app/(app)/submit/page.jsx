@@ -16,6 +16,9 @@ export default function Submit() {
   const [members, setMembers] = useState([]);
   const [courses, setCourses] = useState([]);
   const [done, setDone] = useState(false);
+  const [fpgLinked, setFpgLinked] = useState(false);
+  const [sendFpg, setSendFpg] = useState(true);
+  const [sending, setSending] = useState(false);
   const [addingCourse, setAddingCourse] = useState(false);
   const [newCourseName, setNewCourseName] = useState("");
   const [newCoursePar, setNewCoursePar] = useState("");
@@ -30,6 +33,7 @@ export default function Submit() {
   const loadCourses = async () => { const c = await api("/api/courses"); setCourses(c.courses); return c.courses; };
 
   useEffect(() => {
+    api("/api/profile/myfpg").then((x) => setFpgLinked(!!x.linked)).catch(() => {});
     Promise.all([api("/api/members"), loadCourses()]).then(([m, cs]) => {
       setMembers(m.members);
       const c0 = cs[0];
@@ -75,9 +79,22 @@ export default function Submit() {
         points: f.points === "" ? null : Number(f.points), cardHandicap: f.cardHandicap === "" ? null : Number(f.cardHandicap), fairwaysPct: f.fairwaysPct === "" ? null : Number(f.fairwaysPct),
         girPct: f.girPct === "" ? null : Number(f.girPct), putts: f.putts === "" ? null : Number(f.putts),
       }) });
+      const witness = members.find((m) => m.id === f.partnerId);
+      if (fpgLinked && sendFpg && f.type === "QUALIFYING" && holes.length && witness?.fpgNumber) {
+        setSending(true);
+        try { res.fpg = await api(`/api/myfpg/rounds/${res.id}`, { method: "POST" }); }
+        catch (e) { res.fpgError = e.message; }
+        setSending(false);
+      }
       setDone(res);
     } catch (e) { alert(e.message); }
   };
+  const witnessM = members.find((m) => m.id === f.partnerId);
+  const fpgBlock = !fpgLinked ? null
+    : f.type !== "QUALIFYING" ? null
+    : filled !== to - from ? "myFPG needs every hole score."
+    : f.partnerId && !witnessM?.fpgNumber ? `${witnessM?.name || "The witness"} has no FPG number on GPF, so can't be the myFPG marker.`
+    : null;
 
   if (done) return (
     <div className="stack"><div className="card success">{done.held ? <AlertCircle size={40} /> : <CircleCheck size={40} />}<h3>{done.held ? "Sent for review" : "Round added"}</h3>
@@ -87,6 +104,8 @@ export default function Submit() {
             ? ` — ${done.ninePoints ?? "—"} Stableford points on the ${done.nine} 9 off your registered index ${done.index ?? ""} (9-hole course handicap ${done.courseHcp ?? "—"}), which counts on Rank as ${done.points} points (WHS 18-hole equivalent: your expected score added for the 9 not played). These points are locked: later handicap changes won't rescore this card`
             : ` — worth ${done.points} Stableford points off your registered index ${done.index ?? ""} (course handicap ${done.courseHcp ?? "—"}). These points are locked: later handicap changes won't rescore this card`) : ""}. The committee can still edit or remove it from Admin if anything looks off.</p>}
       {done.hcpNote && <p className="ocr-note">{done.hcpNote}</p>}
+      {done.fpg && <p className="ocr-note">{done.fpg.already ? "Already on myFPG." : `Sent to myFPG (card ${done.fpg.cardId}, marker ${done.fpg.marker})${done.fpg.status ? ` — ${done.fpg.status}` : ""}.${done.fpg.late ? " Sent after the day of the round: FPG rules ask for the same day, so the club may review it." : ""}`}</p>}
+      {done.fpgError && <p className="ocr-note warn-strip">Not sent to myFPG: {done.fpgError} You can retry from your profile.</p>}
       <button className="btn btn-primary" onClick={() => { setF(blank); setDone(false); }}>Submit another</button></div></div>
   );
 
@@ -178,7 +197,10 @@ export default function Submit() {
           </div>
         </details>
         {f.source === "OCR" && <div className="ocr-note"><Sparkles size={14} /> Pre-filled from your scorecard image. Check every value, then submit.</div>}
-        <button className="btn btn-primary full" disabled={!valid} onClick={submit}>Submit round</button>
+        {fpgLinked && f.type === "QUALIFYING" && (fpgBlock
+          ? <div className="hint">{fpgBlock} This round won't be sent to myFPG.</div>
+          : <label className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={sendFpg} onChange={(e) => setSendFpg(e.target.checked)} /> Also send to myFPG (marker: the witness){f.date < new Date().toISOString().slice(0, 10) ? " — the round isn't from today, so it goes in late" : ""}</label>)}
+        <button className="btn btn-primary full" disabled={!valid || sending} onClick={submit}>{sending ? <><Loader2 size={15} className="spin" /> Sending to myFPG…</> : "Submit round"}</button>
         {!valid && <div className="hint center">Fill date, course, tee, gross{f.type === "QUALIFYING" ? " and a member witness" : ""}.</div>}
       </div>
     </div>
@@ -194,6 +216,13 @@ function fuzzyMatchCourse(name, courses) {
 }
 function parseDetectedDate(d) {
   if (!d) return null;
+  // Portuguese cards write day first (01/12/2026 = 1 December). new Date() would read it US-style.
+  const m = String(d).trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2}|\d{4})$/);
+  if (m) {
+    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const day = Number(m[1]), mon = Number(m[2]);
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) return `${y}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
   const t = new Date(d);
   return isNaN(t.getTime()) ? null : t.toISOString().slice(0, 10);
 }

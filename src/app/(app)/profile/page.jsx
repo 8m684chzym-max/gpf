@@ -127,6 +127,17 @@ function RoundRow({ r, locked, onDelete, onSaved }) {
   const firstHole = nHoles === 9 && r.startHole === 10 ? 10 : 1;
   const hasCard = r.scorecard?.holes?.length === nHoles;
   const onFpg = r.myfpgCard?.status === "SENT" || !!r.fpgScoreId;
+  const [fpgBusy, setFpgBusy] = useState(false);
+  const [fpgMsg, setFpgMsg] = useState("");
+  const canSend = !onFpg && hasCard && r.type === "QUALIFYING" && r.status !== "REJECTED";
+  const sendFpg = async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (!confirm(`Send this round to myFPG with ${r.partner?.name || "the witness"} as marker?${r.date?.slice(0, 10) < today ? " It isn't from today, so it goes in late and the club may review it." : ""}`)) return;
+    setFpgBusy(true); setFpgMsg("");
+    try { const x = await api(`/api/myfpg/rounds/${r.id}`, { method: "POST" }); setFpgMsg(x.already ? "Already on myFPG." : `Sent to myFPG${x.status ? ` — ${x.status}` : ""}.`); await onSaved(); }
+    catch (e) { setFpgMsg(e.message); }
+    setFpgBusy(false);
+  };
 
   const start = async () => {
     setErr(""); setOpen(true);
@@ -165,11 +176,13 @@ function RoundRow({ r, locked, onDelete, onSaved }) {
           <div className="muted small">{r.date?.slice(0, 10)} · {r.type === "WEEKEND" ? "GPF Open" : "Qualifying"}{nHoles === 9 ? ` · 9 holes (${firstHole === 10 ? "back" : "front"})` : ""}{r.partner?.name ? ` · witness ${r.partner.name}` : ""}{r.status === "REJECTED" && r.rejectReason ? ` · ${r.rejectReason}` : ""}</div></div>
         <div className="row-right"><div className="gross">{r.gross}</div>{statusBadge(r.status)}
           {onFpg && <span className="badge badge-ok" title={r.myfpgCard?.fpgStatus ? `myFPG: ${r.myfpgCard.fpgStatus}` : "On myFPG"}>FPG</span>}
+          {canSend && !open && <button className="btn btn-ghost" style={{ padding: "4px 10px" }} disabled={fpgBusy} title="Send to myFPG (marker: the witness)" onClick={sendFpg}>{fpgBusy ? <Loader2 size={14} className="spin" /> : "→ myFPG"}</button>}
           {!locked && !open && <button className="icon-btn" title="Edit this round" aria-label="Edit this round" onClick={start}><Pencil size={15} /></button>}
           {!locked && !open && <button className="icon-btn" title="Delete this round" aria-label="Delete this round" onClick={onDelete}><Trash2 size={15} /></button>}
           {open && <button className="icon-btn" title="Close" aria-label="Close editor" onClick={() => setOpen(false)}><X size={15} /></button>}
         </div>
       </div>
+      {fpgMsg && <div className="muted small" style={{ paddingTop: 6 }}>{fpgMsg}</div>}
       {open && (!opts || !f ? <div className="muted small" style={{ paddingTop: 12 }}><Loader2 className="spin" size={14} /> Loading…</div> : (
         <div className="round-edit">
           <div className="row2">
