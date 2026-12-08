@@ -17,6 +17,7 @@ export default function Submit() {
   const [courses, setCourses] = useState([]);
   const [done, setDone] = useState(false);
   const [fpgLinked, setFpgLinked] = useState(false);
+  const [hasFpg, setHasFpg] = useState(false);
   const [sendFpg, setSendFpg] = useState(true);
   const [sending, setSending] = useState(false);
   const [addingCourse, setAddingCourse] = useState(false);
@@ -33,7 +34,7 @@ export default function Submit() {
   const loadCourses = async () => { const c = await api("/api/courses"); setCourses(c.courses); return c.courses; };
 
   useEffect(() => {
-    api("/api/profile/myfpg").then((x) => setFpgLinked(!!x.linked)).catch(() => {});
+    api("/api/profile/myfpg").then((x) => { setFpgLinked(!!x.linked); setHasFpg(!!x.fpgNumber); }).catch(() => {});
     Promise.all([api("/api/members"), loadCourses()]).then(([m, cs]) => {
       setMembers(m.members);
       const c0 = cs[0];
@@ -80,7 +81,7 @@ export default function Submit() {
         girPct: f.girPct === "" ? null : Number(f.girPct), putts: f.putts === "" ? null : Number(f.putts),
       }) });
       const witness = members.find((m) => m.id === f.partnerId);
-      if (fpgLinked && sendFpg && f.type === "QUALIFYING" && holes.length && witness?.fpgNumber) {
+      if (fpgLinked && sendFpg && !fpgBlock && f.type === "QUALIFYING" && holes.length && witness?.fpgNumber) {
         setSending(true);
         try { res.fpg = await api(`/api/myfpg/rounds/${res.id}`, { method: "POST" }); }
         catch (e) { res.fpgError = e.message; }
@@ -90,8 +91,11 @@ export default function Submit() {
     } catch (e) { alert(e.message); }
   };
   const witnessM = members.find((m) => m.id === f.partnerId);
+  const today = new Date().toISOString().slice(0, 10);
+  const oldest = (() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); })();
   const fpgBlock = !fpgLinked ? null
     : f.type !== "QUALIFYING" ? null
+    : f.date < oldest ? "myFPG only takes cards from the last 7 days."
     : filled !== to - from ? "myFPG needs every hole score."
     : f.partnerId && !witnessM?.fpgNumber ? `${witnessM?.name || "The witness"} has no FPG number on GPF, so can't be the myFPG marker.`
     : null;
@@ -199,7 +203,8 @@ export default function Submit() {
         {f.source === "OCR" && <div className="ocr-note"><Sparkles size={14} /> Pre-filled from your scorecard image. Check every value, then submit.</div>}
         {fpgLinked && f.type === "QUALIFYING" && (fpgBlock
           ? <div className="hint">{fpgBlock} This round won't be sent to myFPG.</div>
-          : <label className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={sendFpg} onChange={(e) => setSendFpg(e.target.checked)} /> Also send to myFPG (marker: the witness){f.date < new Date().toISOString().slice(0, 10) ? " — the round isn't from today, so it goes in late" : ""}</label>)}
+          : <label className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={sendFpg} onChange={(e) => setSendFpg(e.target.checked)} /> Also send to myFPG (marker: the witness){f.date < today ? " — the round isn't from today, so it goes in late" : ""}</label>)}
+        {hasFpg && f.type === "QUALIFYING" && (!fpgLinked || fpgBlock || !sendFpg) && <div className="hint">You have an FPG handicap, so Rank only counts your rounds that are on myFPG. {!fpgLinked ? "Link myFPG in your profile so GPF can send your cards." : "This card will stay on GPF only and won't count on Rank."}</div>}
         <button className="btn btn-primary full" disabled={!valid || sending} onClick={submit}>{sending ? <><Loader2 size={15} className="spin" /> Sending to myFPG…</> : "Submit round"}</button>
         {!valid && <div className="hint center">Fill date, course, tee, gross{f.type === "QUALIFYING" ? " and a member witness" : ""}.</div>}
       </div>

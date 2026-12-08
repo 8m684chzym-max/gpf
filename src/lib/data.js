@@ -25,7 +25,7 @@ export function configFrom(comp) {
 export async function getScopedRounds(competitionId) {
   const rounds = await prisma.round.findMany({
     where: { competitionId },
-    include: { tee: { include: { course: { select: { name: true } } } }, scorecard: true, user: { select: { fpgNumber: true, fpgResultsAt: true } } },
+    include: { tee: { include: { course: { select: { name: true } } } }, scorecard: true, user: { select: { fpgNumber: true, fpgResultsAt: true } }, myfpgCard: { select: { status: true } } },
   });
   return rounds.map((r) => ({
     id: r.id, userId: r.userId, type: r.type, roundNo: r.roundNo, status: r.status, date: r.date,
@@ -33,7 +33,7 @@ export async function getScopedRounds(competitionId) {
     nine: nineOf(r.holesPlayed, r.startHole),
     points: r.scorecard?.points ?? null,
     lockedPoints: r.lockedPoints, lockedIndex: r.lockedIndex, lockedCourseHcp: r.lockedCourseHcp,
-    fpgScoreId: r.fpgScoreId, fpgOnly: !!(r.user?.fpgNumber && r.user?.fpgResultsAt),
+    fpgScoreId: r.fpgScoreId, sentToFpg: r.myfpgCard?.status === "SENT", fpgOnly: !!(r.user?.fpgNumber && r.user?.fpgResultsAt),
   }));
 }
 

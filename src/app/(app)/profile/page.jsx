@@ -129,7 +129,8 @@ function RoundRow({ r, locked, onDelete, onSaved }) {
   const onFpg = r.myfpgCard?.status === "SENT" || !!r.fpgScoreId;
   const [fpgBusy, setFpgBusy] = useState(false);
   const [fpgMsg, setFpgMsg] = useState("");
-  const canSend = !onFpg && hasCard && r.type === "QUALIFYING" && r.status !== "REJECTED";
+  const weekAgo = (() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); })();
+  const canSend = !onFpg && hasCard && r.type === "QUALIFYING" && r.status !== "REJECTED" && r.date?.slice(0, 10) >= weekAgo;
   const sendFpg = async () => {
     const today = new Date().toISOString().slice(0, 10);
     if (!confirm(`Send this round to myFPG with ${r.partner?.name || "the witness"} as marker?${r.date?.slice(0, 10) < today ? " It isn't from today, so it goes in late and the club may review it." : ""}`)) return;

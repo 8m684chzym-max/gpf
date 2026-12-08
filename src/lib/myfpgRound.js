@@ -7,6 +7,13 @@ import { logAudit } from "@/lib/data";
 import { memberSession, lisbonNow } from "@/lib/myfpgAccount";
 import { preRegister, setMarker, saveScores, sendCard, cardStatus } from "@/lib/myfpgSubmit";
 
+export const MYFPG_DAYS = 7;
+// Oldest date myFPG still accepts (today minus 7 days), as YYYY-MM-DD.
+export function fpgWindowStart(today) {
+  const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - MYFPG_DAYS);
+  return d.toISOString().slice(0, 10);
+}
+
 export class SendError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
@@ -33,6 +40,8 @@ export async function sendRoundToMyFpg(roundId, actorName) {
   const holes = want === 9 ? (startHole === 10 ? "9b" : "9f") : "18";
   const date = round.date.toISOString().slice(0, 10);
   const now = lisbonNow();
+  if (date > now.date) throw new SendError("The round is dated in the future.");
+  if (date < fpgWindowStart(now.date)) throw new SendError(`myFPG only takes cards from the last ${MYFPG_DAYS} days — this round (${date}) is too old to send.`);
   const s = await memberSession(round.user.id);
 
   let card = round.myfpgCard && round.myfpgCard.date === date && round.myfpgCard.holes === holes && round.myfpgCard.markerName ? round.myfpgCard : null;

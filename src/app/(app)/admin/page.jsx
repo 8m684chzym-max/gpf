@@ -47,7 +47,7 @@ export default function Admin() {
               {r.status !== "REJECTED" && <button className="btn btn-ghost" onClick={() => act(r.id, { action: "reject", reason: prompt("Reason?") || "rejected" })}><X size={15} /> Reject</button>}
               <button className="btn btn-ghost" onClick={() => { const g = prompt("Edit gross", r.gross); if (g) act(r.id, { action: "edit", gross: g }); }}><Pencil size={15} /> Edit</button>
               {r.status !== "APPROVED" && <button className="btn btn-primary" onClick={() => act(r.id, { action: "approve" })}><Check size={15} /> Approve</button>}
-              {r.type === "QUALIFYING" && r.status !== "REJECTED" && r.myfpgCard?.status !== "SENT" && !r.fpgScoreId && r.scorecard?.holes?.length === (r.holesPlayed === 9 ? 9 : 18) && <button className="btn btn-ghost" title="Send to myFPG with the player's linked account (marker: witness)" onClick={async () => {
+              {r.type === "QUALIFYING" && r.status !== "REJECTED" && r.myfpgCard?.status !== "SENT" && !r.fpgScoreId && r.scorecard?.holes?.length === (r.holesPlayed === 9 ? 9 : 18) && r.date?.slice(0, 10) >= new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10) && <button className="btn btn-ghost" title="Send to myFPG with the player's linked account (marker: witness)" onClick={async () => {
                 if (!confirm(`Send ${r.user?.name}'s ${r.gross} on ${r.date?.slice(0, 10)} to myFPG, marker ${r.partner?.name || "—"}?`)) return;
                 try { const x = await api(`/api/myfpg/rounds/${r.id}`, { method: "POST" }); alert(x.already ? "Already on myFPG." : `Sent to myFPG (card ${x.cardId})${x.status ? ` — ${x.status}` : ""}${x.late ? " · late" : ""}.`); load(); } catch (e) { alert(e.message); }
               }}>→ myFPG</button>}

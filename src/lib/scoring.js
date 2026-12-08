@@ -61,7 +61,8 @@ const sinceOk = (r) => !r.date || String(r.date instanceof Date ? r.date.toISOSt
 // Members whose FPG results are imported (r.fpgOnly) count only official myFPG
 // rounds (r.fpgScoreId) from FPG_ROUNDS_SINCE; everyone else counts their cards.
 const dayOf = (r) => String(r.date instanceof Date ? r.date.toISOString() : r.date ?? "").slice(0, 10);
-const fpgOk = (r) => !r.fpgOnly || (r.fpgScoreId && dayOf(r) >= FPG_ROUNDS_SINCE);
+// A card GPF sent to myFPG itself (r.sentToFpg) counts at once, without waiting for the weekly import.
+const fpgOk = (r) => !r.fpgOnly || ((r.fpgScoreId || r.sentToFpg) && dayOf(r) >= FPG_ROUNDS_SINCE);
 export function approvedQualifying(rounds, userId) {
   return rounds.filter((r) => r.userId === userId && r.type === "QUALIFYING" && r.status === "APPROVED" && sinceOk(r) && fpgOk(r));
 }
