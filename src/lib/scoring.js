@@ -1,5 +1,5 @@
 // Pure scoring engine — shared by server (API routes) and client.
-import { RANK_SINCE, FPG_ROUNDS_SINCE } from "./major";
+import { RANK_SINCE, FPG_ROUNDS_SINCE, GPF_CARDS_GRACE_UNTIL } from "./major";
 
 // Rounds passed in are already scoped to the active competition. Each
 // qualifying round must carry `parAtTee` (the par of the tee played) so
@@ -62,7 +62,9 @@ const sinceOk = (r) => !r.date || String(r.date instanceof Date ? r.date.toISOSt
 // rounds (r.fpgScoreId) from FPG_ROUNDS_SINCE; everyone else counts their cards.
 const dayOf = (r) => String(r.date instanceof Date ? r.date.toISOString() : r.date ?? "").slice(0, 10);
 // A card GPF sent to myFPG itself (r.sentToFpg) counts at once, without waiting for the weekly import.
-const fpgOk = (r) => !r.fpgOnly || ((r.fpgScoreId || r.sentToFpg) && dayOf(r) >= FPG_ROUNDS_SINCE);
+// Committee exception: GPF cards submitted up to GPF_CARDS_GRACE_UNTIL count too.
+const graceOk = (r) => !r.fpgScoreId && r.submittedOn && r.submittedOn <= GPF_CARDS_GRACE_UNTIL;
+const fpgOk = (r) => !r.fpgOnly || ((r.fpgScoreId || r.sentToFpg) && dayOf(r) >= FPG_ROUNDS_SINCE) || graceOk(r);
 export function approvedQualifying(rounds, userId) {
   return rounds.filter((r) => r.userId === userId && r.type === "QUALIFYING" && r.status === "APPROVED" && sinceOk(r) && fpgOk(r));
 }

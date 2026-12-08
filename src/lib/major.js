@@ -23,6 +23,9 @@ export const RANK_SINCE_LABEL = "8 November 2026";
 // (imported weekly) played on or after this date — best 3 Stableford.
 export const FPG_ROUNDS_SINCE = "2026-11-09";
 export const FPG_ROUNDS_SINCE_LABEL = "9 November 2026";
+// Committee exception: cards submitted on GPF up to and including this day count on Rank
+// for FPG members too (from RANK_SINCE), even though they never reached myFPG.
+export const GPF_CARDS_GRACE_UNTIL = "2026-12-08";
 
 // Shared tiebreak labels (keys are stored in the DB — keep them stable).
 export const TIEBREAK = {

@@ -57,6 +57,9 @@ export async function POST(req) {
   if (holes && holes.reduce((s, x) => s + x, 0) !== Number(b.gross))
     return NextResponse.json({ error: `Hole scores add up to ${holes.reduce((s, x) => s + x, 0)}, but the gross entered is ${b.gross}.` }, { status: 400 });
   if (b.type === "QUALIFYING" && !b.partnerId) return NextResponse.json({ error: "A qualifying round needs a member witness." }, { status: 400 });
+  // Double tap on Submit: the same card again within 10 minutes.
+  const twin = await prisma.round.findFirst({ where: { userId: user.id, teeId: b.teeId, gross: Number(b.gross), date: new Date(b.date), status: { not: "REJECTED" }, createdAt: { gte: new Date(Date.now() - 10 * 60 * 1000) } }, select: { id: true } });
+  if (twin) return NextResponse.json({ error: "This card was just submitted — it's already on GPF." }, { status: 409 });
 
   // Qualifying cards: points are recomputed from strokes with the player's registered
   // index (the FPG index, refreshed weekly) — never the handicap or points on the card —

@@ -33,7 +33,7 @@ export async function getScopedRounds(competitionId) {
     nine: nineOf(r.holesPlayed, r.startHole),
     points: r.scorecard?.points ?? null,
     lockedPoints: r.lockedPoints, lockedIndex: r.lockedIndex, lockedCourseHcp: r.lockedCourseHcp,
-    fpgScoreId: r.fpgScoreId, sentToFpg: r.myfpgCard?.status === "SENT", fpgOnly: !!(r.user?.fpgNumber && r.user?.fpgResultsAt),
+    fpgScoreId: r.fpgScoreId, sentToFpg: r.myfpgCard?.status === "SENT", submittedOn: r.createdAt ? new Date(r.createdAt).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }) : null, fpgOnly: !!(r.user?.fpgNumber && r.user?.fpgResultsAt),
   }));
 }
 
