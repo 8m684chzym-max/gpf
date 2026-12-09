@@ -106,3 +106,35 @@ export async function analyzeSwing(data, images) {
   const out = await res.json();
   return (out.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
 }
+
+// ---- Emailed scorecards (cartoes@gpf.golf): Golf GameBook, Hole19 or any app screenshot ----
+const EMAIL_CARD_PROMPT =
+  "This image is a golf scorecard from a golf app (often Golf GameBook, sometimes Hole19 or another app) that a player " +
+  "emailed after a round. Return ONLY a JSON object, no markdown fences and no commentary, with exactly these keys: " +
+  "app (string|null — the app it comes from, if recognisable), date (string|null, YYYY-MM-DD; dates with slashes are day first), " +
+  "course (string|null — course name exactly as printed, including any loop/course name), tee (string|null — tee colour as " +
+  "printed, e.g. Yellow, White, Amarelas), women (boolean|null — true if the tee is marked as ladies/women), " +
+  "holesPlayed (9|18|null), startHole (1|10|null — first hole played), and players (non-empty array). Each player has " +
+  "exactly: name (string|null), gross (number|null — total strokes), points (number|null — Stableford), handicap (number|null), " +
+  "holes (array of integers: the strokes for the holes actually played, in playing order — 9 entries for a 9-hole round, 18 for " +
+  "18; never include OUT/IN/TOTAL, par, stroke index or Stableford rows). Include one entry per player shown, in order. " +
+  "Use null for anything not visible; never guess a hole score — if a hole is blank or unreadable use 0 in that position.";
+
+export async function extractEmailedScorecard(base64, mediaType) {
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set on the server.");
+  const isPdf = mediaType === "application/pdf";
+  const block = isPdf
+    ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: base64 } }
+    : { type: "image", source: { type: "base64", media_type: SUPPORTED_TYPES.includes(mediaType) ? mediaType : "image/png", data: base64 } };
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 1500, messages: [{ role: "user", content: [block, { type: "text", text: EMAIL_CARD_PROMPT }] }] }),
+    signal: AbortSignal.timeout(40000),
+  });
+  if (!res.ok) throw new Error(`Anthropic API ${res.status}`);
+  const data = await res.json();
+  const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+  try { return JSON.parse(text.replace(/```json|```/g, "").trim()); }
+  catch { throw new Error("the image couldn't be read as a scorecard"); }
+}

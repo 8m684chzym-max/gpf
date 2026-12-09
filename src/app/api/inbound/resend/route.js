@@ -1,10 +1,10 @@
-// Resend inbound webhook (email.received) — cartoes@gpf.golf → lib/inboundRound.js.
+// Resend inbound webhook (email.received) — cartoes@gpf.golf → lib/inboundRound.js (Hole19 emails + scorecard images).
 // Env: RESEND_WEBHOOK_SECRET (whsec_…, from the Resend webhook) and RESEND_API_KEY (a key
 // that can read received emails; the SMTP key is sending-only). The webhook carries metadata
 // only, so the email is fetched from the Resend API. Signature = Svix (HMAC-SHA256).
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { processHole19Email } from "@/lib/inboundRound";
+import { processInboundEmail } from "@/lib/inboundRound";
 import { logAudit } from "@/lib/data";
 import { prisma } from "@/lib/prisma";
 
@@ -44,6 +44,26 @@ async function fetchReceived(id) {
   return r.json();
 }
 
+// Scorecard images/PDFs attached to the email (Golf GameBook sends "Scorecard.png").
+const CARD_TYPES = /^(image\/(png|jpe?g|webp|gif)|application\/pdf)$/i;
+async function fetchImages(id) {
+  if (!process.env.RESEND_API_KEY) return [];
+  const r = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(id)}/attachments`, {
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}` }, signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) throw new Error(`Resend attachments API ${r.status}`);
+  const list = ((await r.json()).data || []).filter((a) => CARD_TYPES.test(a.content_type || "") && a.download_url);
+  const out = [];
+  for (const a of list.slice(0, 2)) {
+    if (a.size && a.size > 5_000_000) { out.push({ filename: a.filename, contentType: a.content_type, size: a.size }); continue; }
+    const f = await fetch(a.download_url, { signal: AbortSignal.timeout(15000) });
+    if (!f.ok) continue;
+    const buf = Buffer.from(await f.arrayBuffer());
+    out.push({ filename: a.filename, contentType: a.content_type.toLowerCase().replace("image/jpg", "image/jpeg"), size: buf.length, base64: buf.toString("base64") });
+  }
+  return out;
+}
+
 export async function POST(req) {
   const payload = await req.text();
   if (!verify(payload, req.headers)) return NextResponse.json({ error: "Bad signature" }, { status: 401 });
@@ -56,11 +76,16 @@ export async function POST(req) {
   if (!to.some((x) => x.includes(INBOX))) return NextResponse.json({ ok: true, ignored: "other inbox" });
   try {
     const email = await fetchReceived(d.email_id || d.id);
-    const report = await processHole19Email({ from: email.from || d.from, html: email.html || email.text || "", emailId: email.id });
-    console.log("[inbound/hole19]", JSON.stringify(report));
+    const id = email.id || d.email_id || d.id;
+    const images = await fetchImages(id).catch((e) => { console.error("[inbound] attachments:", e.message); return []; });
+    const report = await processInboundEmail({
+      from: email.from || d.from, html: email.html || email.text || "", text: email.text || "", subject: email.subject || d.subject || "",
+      receivedAt: email.created_at || d.created_at || new Date().toISOString(), images, emailId: id,
+    });
+    console.log("[inbound/scorecard]", JSON.stringify(report));
     return NextResponse.json({ ok: true, report });
   } catch (e) {
-    console.error("[inbound/hole19] failed:", e.message);
+    console.error("[inbound/scorecard] failed:", e.message);
     await logAudit("inbound", "round.hole19.error", null, e.message);
     // 200 so Resend doesn't retry into duplicates; the member gets no email in this case.
     return NextResponse.json({ ok: false, error: e.message });

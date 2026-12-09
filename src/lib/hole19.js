@@ -17,7 +17,7 @@ export function htmlToLines(html) {
   return t.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l && l !== "|");
 }
 
-const COLOURS = { WHITE: "White", YELLOW: "Yellow", RED: "Red", BLUE: "Blue", BLACK: "Black", GREEN: "Green", PURPLE: "Purple", GOLD: "Gold", ORANGE: "Orange",
+export const COLOURS = { WHITE: "White", YELLOW: "Yellow", RED: "Red", BLUE: "Blue", BLACK: "Black", GREEN: "Green", PURPLE: "Purple", GOLD: "Gold", ORANGE: "Orange",
   BRANCAS: "White", AMARELAS: "Yellow", VERMELHAS: "Red", AZUIS: "Blue", PRETAS: "Black", VERDES: "Green", ROXAS: "Purple", DOURADAS: "Gold", LARANJAS: "Orange" };
 
 export function parseHole19(html) {
@@ -78,4 +78,11 @@ export function parseHole19(html) {
     startHole: holeNos[0] ?? 1, holeNos, strokes, gross, points: me ? me[1] : null,
     firstName, sentTo, players,
   };
+}
+
+// Tee colour from free text ("Amarelas", "yellow tees", "TEE: WHITE") → GPF colour name.
+export function teeColourFrom(text) {
+  const m = String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase()
+    .match(new RegExp(`\\b(${Object.keys(COLOURS).join("|")})S?\\b`));
+  return m ? COLOURS[m[1]] || COLOURS[m[1].replace(/S$/, "")] || null : null;
 }
