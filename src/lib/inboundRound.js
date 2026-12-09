@@ -15,8 +15,8 @@ import { parseHole19, COLOURS, teeColourFrom } from "@/lib/hole19";
 import { extractEmailedScorecard } from "@/lib/anthropic";
 import { getActiveCompetition, getScopedRounds, configFrom, logAudit } from "@/lib/data";
 import { calcHandicap, auditRound, lockFor, nineOf } from "@/lib/scoring";
-import { memberSession, lisbonNow } from "@/lib/myfpgAccount";
-import { preRegister, setMarker, saveScores, sendCard } from "@/lib/myfpgSubmit";
+import { lisbonNow } from "@/lib/myfpgAccount";
+import { sendRoundToMyFpg } from "@/lib/myfpgRound";
 import { sendMail, appUrl } from "@/lib/mail";
 
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -173,26 +173,16 @@ async function processCard(report, user, card, source) {
   if (round.myfpgCard?.status === "SENT") say("Already sent to myFPG.");
   else if (!user.myfpgSecret) say("myFPG not linked in your GPF profile — not sent to myFPG.");
   else if (!marker?.fpgNumber) say("No marker with an FPG number — not sent to myFPG.");
-  else if (card.date !== lisbonNow().date) say("The round isn't from today — myFPG only takes cards on the day, not sent.");
   else {
+    // Same path as Profile/Admin "send to myFPG": 7-day window, real time today / 08:00 earlier.
     try {
-      const s = await memberSession(user.id);
-      const holes = holesPlayed === 9 ? (startHole === 10 ? "9b" : "9f") : "18";
-      const now = lisbonNow();
-      const reg = await preRegister(s, { date: card.date, time: now.time, description: `GPF · ${source === "scorecard image" ? "Email" : source}`, fpgCourseId: tee.fpgCourseId, courseName: course.name, teeName: tee.name.replace(/ \(W\)$/, ""), holes });
-      const m = await setMarker(s, reg.cardId, marker.fpgNumber);
-      await prisma.myFpgCard.upsert({
-        where: { id: reg.cardId },
-        create: { id: reg.cardId, userId: user.id, roundId: round.id, teeId: tee.id, date: card.date, time: now.time, holes, fpgCourse: reg.course.text, markerFedNo: marker.fpgNumber, markerName: m.name || marker.name },
-        update: { roundId: round.id },
-      });
-      await saveScores(s, reg.cardId, card.strokes, startHole);
-      const status = await sendCard(s, reg.cardId);
-      await prisma.myFpgCard.update({ where: { id: reg.cardId }, data: { status: "SENT", fpgStatus: status || null, sentAt: new Date() } });
-      say(`Sent to myFPG (card ${reg.cardId}, marker ${m.name || marker.name})${status ? ` — ${status}` : ""}.`);
-      report.myfpg = { cardId: reg.cardId, status };
-      await logAudit(user.name, `myfpg.send.${tag}`, reg.cardId, `${status || "sent"}`);
-    } catch (e) { say(`myFPG: ${e.message}`); report.myfpgError = e.message; }
+      const r = await sendRoundToMyFpg(round.id, user.name);
+      if (r.already) say("Already sent to myFPG.");
+      else {
+        say(`Sent to myFPG (card ${r.cardId}, marker ${r.marker})${r.status ? ` — ${r.status}` : ""}${r.late ? " · registered as a late card" : ""}.`);
+        report.myfpg = { cardId: r.cardId, status: r.status };
+      }
+    } catch (e) { say(e.message.startsWith("myFPG") ? e.message : `myFPG: ${e.message}`); report.myfpgError = e.message; }
   }
   report.ok = true;
   return finish(report, user, card, source);
