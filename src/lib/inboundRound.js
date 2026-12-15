@@ -8,10 +8,14 @@
 //   3. if the member linked myFPG and the marker has an FPG number, registers the card on
 //      myFPG (with the real time it is registered), fills the holes and sends it;
 //   then emails the member what happened.
+// Date, tee and marker can also be written in the subject or body (lib/emailNotes.js): date and
+// tee fill what the card doesn't show; a written marker wins over the playing partners. Emailing
+// the card again with the missing marker or date completes the pending round.
 // Email content is untrusted: the sender must be a member, the email must look like a Hole19
 // scorecard, numbers are validated, and the member is always told by email what was done.
 import { prisma } from "@/lib/prisma";
 import { parseHole19, COLOURS, teeColourFrom } from "@/lib/hole19";
+import { readEmailNotes } from "@/lib/emailNotes";
 import { extractEmailedScorecard } from "@/lib/anthropic";
 import { getActiveCompetition, getScopedRounds, configFrom, logAudit } from "@/lib/data";
 import { calcHandicap, auditRound, lockFor, nineOf } from "@/lib/scoring";
@@ -54,7 +58,7 @@ async function findMember(emails) {
 }
 
 // Scorecard image (Golf GameBook share, screenshot…) → the same card shape parseHole19 returns.
-async function cardFromImage(image, { user, subject, text, receivedAt }, say) {
+async function cardFromImage(image, { user }) {
   const x = await extractEmailedScorecard(image.base64, image.contentType);
   const players = (Array.isArray(x?.players) ? x.players : []).map((p) => ({
     name: p?.name || "", gross: Number.isFinite(p?.gross) ? p.gross : null, points: Number.isFinite(p?.points) ? p.points : null,
@@ -66,10 +70,8 @@ async function cardFromImage(image, { user, subject, text, receivedAt }, say) {
   const me = players.length === 1 ? players[0] : mine.length === 1 ? mine[0] : null;
   if (!me) throw new Error(`couldn't tell which player on the card is you (players: ${players.map((p) => p.name || "?").join(", ")})`);
 
-  let date = /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : null;
-  if (!date && receivedAt) { date = lisbonNow(new Date(receivedAt)).date; say(`No date on the card — using the day the email was sent (${date}).`); }
-  let tee = teeColourFrom(x.tee) || (x.tee && COLOURS[String(x.tee).toUpperCase()]) || null;
-  if (!tee) { tee = teeColourFrom(subject) || teeColourFrom(text); if (tee) say(`Tee taken from your email: ${tee}.`); }
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : null;
+  const tee = teeColourFrom(x.tee) || (x.tee && COLOURS[String(x.tee).toUpperCase()]) || null;
   const holesCount = x.holesPlayed === 9 || x.holesPlayed === 18 ? x.holesPlayed : me.holes.length;
   return {
     app: x.app || null, course: x.course || null, date, tee, women: x.women === true, holesCount,
@@ -96,11 +98,29 @@ export async function processInboundEmail({ from, html, text, subject, receivedA
       say(images.length ? "The attached image is too large (max 5 MB)." : "No scorecard found — this isn't a Hole19 scorecard email and there's no scorecard image (PNG/JPG/PDF) attached.");
       return finish(report, user, null, "scorecard");
     }
-    try { card = await cardFromImage(image, { user, subject, text, receivedAt }, say); }
+    try { card = await cardFromImage(image, { user }); }
     catch (e) { say(`Couldn't read the scorecard image: ${e.message}.`); return finish(report, user, null, "scorecard"); }
     source = /golf\s*game\s*book/i.test(`${subject} ${text} ${html} ${card.app}`) ? "Golf GameBook" : "scorecard image";
-    say(`Read from the ${source === "Golf GameBook" ? "Golf GameBook scorecard" : "scorecard image"}: ${card.course ?? "?"}, ${card.tee ?? "tee ?"}, ${card.date ?? "date ?"}, ${card.strokes.join("-")}.`);
   }
+
+  // Date, tee and marker typed by the member in the subject or body.
+  const today = lisbonNow(receivedAt ? new Date(receivedAt) : new Date()).date;
+  const members = await prisma.user.findMany({ where: { OR: [{ id: user.id }, { role: { not: "ADMIN" } }] }, select: { id: true, name: true, fpgNumber: true } });
+  const notes = readEmailNotes({ subject, text, html, members, me: user, today, course: card.course });
+  const fromEmail = [];
+  if (!card.tee && notes.tee) { card.tee = notes.tee; card.women = card.women || notes.women; fromEmail.push(`tee ${notes.tee}`); }
+  else if (card.tee && notes.tee && notes.tee !== card.tee) say(`Your email says ${notes.tee} tees but the card shows ${card.tee} — kept the card's.`);
+  if (!card.date && notes.date) { card.date = notes.date; card.dateWritten = true; fromEmail.push(`date ${notes.date}`); }
+  else if (card.date && notes.date && notes.date !== card.date) say(`Your email says ${notes.date} but the card shows ${card.date} — kept the card's.`);
+  if (notes.marker) fromEmail.push(`marker ${notes.marker.name}`);
+  if (fromEmail.length) say(`From your email: ${fromEmail.join(", ")}.`);
+  if (!card.date) {
+    if (notes.badDate) say(`The date in your email (${notes.badDate}) is in the future — send it again with the right date.`);
+    else { card.date = today; card.dateGuessed = true; say(`No date on the card or in your email — using the day the email was sent (${today}).`); }
+  }
+  card.marker = notes.marker;
+  card.markerUnknown = notes.markerUnknown;
+  if (source !== "Hole19") say(`Read from the ${source === "Golf GameBook" ? "Golf GameBook scorecard" : "scorecard image"}: ${card.course ?? "?"}, ${card.tee ?? "tee ?"}, ${card.date ?? "date ?"}, ${card.strokes.join("-")}.`);
   return processCard(report, user, card, source);
 }
 
@@ -115,7 +135,7 @@ async function processCard(report, user, card, source) {
   const ok = card.date && card.course && card.tee && card.strokes.length === card.holesCount && card.strokes.every((x) => Number.isInteger(x) && x >= 1 && x <= 20)
     && (card.holesCount === 9 || card.holesCount === 18);
   if (!ok) {
-    const miss = [!card.date && "date", !card.course && "course", !card.tee && "tee colour (write it in the subject, e.g. \"Amarelas\")", !(card.strokes.length === card.holesCount && card.strokes.every((x) => Number.isInteger(x) && x >= 1 && x <= 20)) && "a score for every hole"].filter(Boolean);
+    const miss = [!card.date && "date (write it in the email, e.g. \"Data: 13/12/2026\")", !card.course && "course", !card.tee && "tee colour (write it in the email, e.g. \"Tees: Amarelas\")", !(card.strokes.length === card.holesCount && card.strokes.every((x) => Number.isInteger(x) && x >= 1 && x <= 20)) && "a score for every hole"].filter(Boolean);
     say(`The scorecard is incomplete — missing: ${miss.join(", ")}.`); return finish(report, user, card, source);
   }
   const courses = await prisma.course.findMany({ include: { tees: true } });
@@ -129,25 +149,70 @@ async function processCard(report, user, card, source) {
   const gross = card.strokes.reduce((a, b) => a + b, 0);
   report.round = { date: card.date, course: course.name, tee: tee.name, holes: card.strokes, gross, nine };
 
-  // Marker / witness: a GPF member in the playing group, matched by first name — preferring
-  // members with an FPG number (needed for myFPG).
+  // Marker / witness: the member named in the email; otherwise a GPF member in the playing group,
+  // matched by first name — preferring members with an FPG number (needed for myFPG). A name
+  // written as marker that fits nobody (or more than one member) is never replaced by a guess.
   const meFirst = first(card.firstName || user.name);
   const partners = card.players.filter((p) => first(p.name) !== meFirst || p.gross !== gross);
   const members = await prisma.user.findMany({ where: { id: { not: user.id }, role: { not: "ADMIN" } }, select: { id: true, name: true, fpgNumber: true } });
-  let marker = null;
-  for (const p of partners) {
+  let marker = card.marker ?? null;
+  for (const p of card.markerUnknown ? [] : partners) {
+    if (marker) break;
     const named = members.filter((m) => first(m.name) === first(p.name));
     const fed = named.filter((m) => m.fpgNumber);
     marker = (fed.length === 1 && fed[0]) || (named.length === 1 && named[0]) || null;
-    if (marker) break;
   }
-  say(marker ? `Marker: ${marker.name}${marker.fpgNumber ? ` (federado ${marker.fpgNumber})` : " (no FPG number)"}.` : "No GPF member found among the playing partners.");
+  say(marker ? `Marker: ${marker.name}${marker.fpgNumber ? ` (federado ${marker.fpgNumber})` : " (no FPG number)"}.`
+    : card.markerUnknown ? `Couldn't match the marker "${card.markerUnknown}" to one GPF member — write the full GPF name or the FPG number.`
+    : "No marker found — write it in the email, e.g. \"Marcador: Diogo Castro\".");
 
   const comp = await getActiveCompetition();
   const day = new Date(`${card.date}T00:00:00Z`);
   let round = await prisma.round.findFirst({ where: { userId: user.id, teeId: tee.id, gross, date: day, status: { not: "REJECTED" } }, include: { myfpgCard: true } });
-  if (round) say("This round was already on GPF — not added again.");
-  else {
+  // The same strokes already here on another day, and this card shows no date: it's the same card
+  // sent again. A date written now corrects a pending round; never add the round twice.
+  if (!round && (card.dateWritten || card.dateGuessed)) {
+    const twins = await prisma.round.findMany({
+      where: { userId: user.id, teeId: tee.id, gross, status: { not: "REJECTED" }, createdAt: { gte: new Date(Date.now() - 14 * 864e5) } },
+      include: { myfpgCard: true, scorecard: true },
+    });
+    const twin = twins.find((r) => JSON.stringify(r.scorecard?.holes) === JSON.stringify(card.strokes));
+    if (twin && card.dateGuessed) {
+      round = twin;
+      card.date = twin.date.toISOString().slice(0, 10);
+      say(`Same card as your round of ${card.date} — keeping that date.`);
+    } else if (twin) {
+      const was = twin.date.toISOString().slice(0, 10);
+      if (twin.status !== "PENDING" || twin.myfpgCard || twin.fpgScoreId) {
+        say(`This round is already on GPF dated ${was} — not added again. To change the date, edit it in your profile.`);
+        return finish(report, user, card, source);
+      }
+      round = await prisma.round.update({ where: { id: twin.id }, data: { date: day }, include: { myfpgCard: true } });
+      say(`Date of the pending round corrected: ${was} → ${card.date}.`);
+      await logAudit(user.name, "round.email-date", round.id, `${was} → ${card.date}`);
+    }
+  }
+  if (round) {
+    say("This round was already on GPF — not added again.");
+    if (round.partnerId && marker && round.partnerId !== marker.id) {
+      marker = members.find((m) => m.id === round.partnerId) ?? null;
+      say(`It keeps the witness it already had${marker ? ` (${marker.name})` : ""}.`);
+    } else if (round.partnerId && !marker) marker = members.find((m) => m.id === round.partnerId) ?? null;
+    else if (!round.partnerId && marker && round.status === "PENDING") {
+      // It was only waiting for a witness. Same checks as a new card; a round the member edited
+      // by hand stays with the committee.
+      const audit = auditRound({ gross, tee, holes: card.strokes, nine, points: null }, round.lockedIndex);
+      const edited = await prisma.auditLog.findFirst({ where: { targetId: round.id, action: "round.member-edit" }, select: { id: true } });
+      const held = audit.flagged || !!edited;
+      round = await prisma.round.update({
+        where: { id: round.id },
+        data: { partnerId: marker.id, ...(held ? {} : { status: "APPROVED", reviewedBy: `Auto-approved (${source})`, reviewedAt: new Date() }) },
+        include: { myfpgCard: true },
+      });
+      say(`Witness added: ${marker.name}${held ? " — still waiting for committee approval" : " — round approved"}.`);
+      await logAudit(user.name, "round.email-witness", round.id, `${marker.name}${held ? "" : " → approved"}`);
+    }
+  } else {
     const index = calcHandicap(user, await getScopedRounds(comp.id), configFrom(comp)).value;
     const audit = auditRound({ gross, tee, holes: card.strokes, nine, points: null }, index);
     const lock = index != null ? lockFor({ gross, tee, holes: card.strokes, nine }, index) : {};

@@ -80,9 +80,14 @@ export function parseHole19(html) {
   };
 }
 
-// Tee colour from free text ("Amarelas", "yellow tees", "TEE: WHITE") → GPF colour name.
+// Text without accents (same length as the NFC original).
+export const plain = (s) => String(s ?? "").normalize("NFC").replace(/[\u00c0-\u024f]/g, (c) => c.normalize("NFD")[0]);
+
+// Tee colour from free text ("Amarelas", "tee amarelo", "yellow tees", "TEE: WHITE") → GPF colour name.
+const PT_TEES = { BRANC: "White", AMAREL: "Yellow", VERMELH: "Red", PRET: "Black", ROX: "Purple", DOURAD: "Gold" };
+const TEE_WORD = new RegExp(`\\b(?:(${Object.keys(COLOURS).join("|")})S?|(${Object.keys(PT_TEES).join("|")})[OA]S?|(AZUL)|(VERDE)|(LARANJA))\\b`);
 export function teeColourFrom(text) {
-  const m = String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase()
-    .match(new RegExp(`\\b(${Object.keys(COLOURS).join("|")})S?\\b`));
-  return m ? COLOURS[m[1]] || COLOURS[m[1].replace(/S$/, "")] || null : null;
+  const m = plain(text).toUpperCase().match(TEE_WORD);
+  if (!m) return null;
+  return m[1] ? COLOURS[m[1]] : m[2] ? PT_TEES[m[2]] : m[3] ? "Blue" : m[4] ? "Green" : "Orange";
 }
