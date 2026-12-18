@@ -4,7 +4,7 @@
 //   "07/12/2026"                                                      date (dd/mm/yyyy)
 //   "9 HOLES PAR: 34 TEE: YELLOW (M) 2331 M"                         holes, par, tee, gender
 //   Leaderboard: rank, first name, "49 15" (gross, Stableford)        playing partners
-//   My Scorecard: hole numbers (1–9 / 10–18, OUT/IN/TOTAL), then the strokes
+//   My Scorecard: hole numbers (1–9 / 10–18, OUT/IN/TOTAL), then the strokes; 18 holes = two such blocks
 // Returns null when the email isn't a Hole19 scorecard.
 import { unescapeHtml } from "@/lib/myfpgSubmit";
 
@@ -49,24 +49,32 @@ export function parseHole19(html) {
     }
   }
 
-  // My Scorecard: after the "<gross> <pts>" line, hole numbers then the strokes.
+  // My Scorecard: after the "<gross> <pts>" line, one or more blocks of hole numbers (+ OUT/IN/TOTAL)
+  // followed by that block's values. 9 holes = one block; 18 holes = two (1–9 OUT, strokes, 10–18 IN, strokes).
   const sc = L.findIndex((l) => /^My Scorecard$/i.test(l));
   const tokens = sc >= 0 ? L.slice(sc + 1, sc + 80) : [];
   let i = /^\d{2,3}\s+\d{1,2}$/.test(tokens[0] || "") ? 1 : 0;
-  const header = [];
-  for (; i < tokens.length; i++) {
-    const tk = tokens[i];
-    if (/^(OUT|IN|TOTAL)$/i.test(tk)) { header.push(tk.toUpperCase()); if (/TOTAL/i.test(tk)) { i++; break; } continue; }
-    if (/^\d{1,2}$/.test(tk) && Number(tk) >= 1 && Number(tk) <= 18 && (header.length === 0 || /^(OUT|IN)$/.test(header[header.length - 1]) || Number(tk) === Number(header[header.length - 1]) + 1)) { header.push(Number(tk)); continue; }
-    break;
+  // Three consecutive hole numbers from k: tells a row of holes from strokes (a 10 can be either).
+  const holeRow = (k, from) => [0, 1, 2].every((d) => tokens[k + d] === String(from + d));
+  const holeNos = [], strokes = [];
+  while (i < tokens.length && holeNos.length < 18) {
+    const start = holeRow(i, 1) ? 1 : holeRow(i, 10) ? 10 : null;
+    if (start == null || holeNos.includes(start)) break;
+    const header = [];
+    for (let next = start; i < tokens.length; i++) {
+      const tk = tokens[i];
+      if (/^(OUT|IN|TOTAL)$/i.test(tk)) { header.push(tk.toUpperCase()); continue; }
+      const afterTotal = typeof header[header.length - 1] === "string";
+      if (tk === String(next) && next <= 18 && (!afterTotal || holeRow(i, next))) { header.push(next++); continue; }
+      break;
+    }
+    const values = [];
+    for (; i < tokens.length && values.length < header.length; i++) {
+      if (/^\d{1,4}$/.test(tokens[i])) values.push(tokens[i]); else break;
+    }
+    header.forEach((h, k) => { if (typeof h === "number") { holeNos.push(h); strokes.push(values[k] != null ? Number(values[k]) : null); } });
+    if (values.length < header.length) break;
   }
-  const holeNos = header.filter((h) => typeof h === "number");
-  const values = [];
-  for (; i < tokens.length && values.length < header.length; i++) {
-    if (/^\d{1,4}$/.test(tokens[i])) values.push(tokens[i]); else break;
-  }
-  const strokes = [];
-  header.forEach((h, k) => { if (typeof h === "number") strokes.push(values[k] != null ? Number(values[k]) : null); });
   // The TOTAL cell is "<gross><pts>" run together (e.g. "4911"); the leaderboard line has them apart.
   const me = sc >= 0 && /^\d{2,3}\s+\d{1,2}$/.test(tokens[0] || "") ? tokens[0].split(/\s+/).map(Number) : null;
   const gross = me ? me[0] : strokes.every((x) => x) ? strokes.reduce((a, b) => a + b, 0) : null;
